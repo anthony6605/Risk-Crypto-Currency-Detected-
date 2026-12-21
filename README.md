@@ -6,7 +6,31 @@ Crypto risk monitoring for the top 100 coins: CoinGecko prices are polled every 
 through Kafka into PostgreSQL (micro-batch ingestion from a REST API), where each coin gets a volatility
 and drawdown based risk score every 5 minutes, shown on a Streamlit dashboard.
 
-![Live risk dashboard](docs/dashboard-live-risk.png)
+![Trader watchlist tab](docs/dashboard-trader-watchlist.png)
+
+*The Trader watchlist tab, shown with generated sample data.*
+
+## RiskCoin for crypto traders
+
+Traders hold many coins and can't watch every chart. RiskCoin scores the top 100 coins every 5 minutes and
+points out the ones getting riskier, so a trader can resize or exit a position before a drawdown.
+
+- **Watchlist.** Every scored coin with its risk level, its rank, and how its risk changed in 24 hours and 7
+  days.
+- **Explained risk.** Each score comes with its main driver: where the coin stands out most vs other coins
+  (large swings, a sharp drop, or a big price move).
+- **Alerts.** One email when coins jump to HIGH or EXTREME risk, and a daily digest.
+
+| A trader asks... | Answered by |
+|---|---|
+| Which coins are riskiest right now? | `mart_trader_watchlist`: `risk_rank`, `risk_level` |
+| Why is this coin risky: big swings, a sharp drop, or a big move? | `main_driver` |
+| Which coins got riskier since yesterday? Since last week? | `risk_change_24h`, `risk_change_7d`, `level_trend_24h` |
+| Are big coins safer than small coins today? | semantic layer: `avg_risk_score` by `market_cap_tier` |
+| How has this coin's risk moved over the past week? | `fct_coin_risk_hourly`, API `/coins/{symbol}/history` |
+| Tell me when something important changes. | email alerts and the daily digest |
+
+Risk scores rank coins against each other and are not financial advice.
 
 ## Architecture
 
@@ -24,6 +48,7 @@ flowchart LR
         C --> BARS[(price_bars_1m)]
         BARS --> R[compute_live_risk.py<br/>every 5 min]
         R --> LR[(live_risk)]
+        R --> LRH[(live_risk_history<br/>30 days)]
         KJ --> S[spark_bars.py<br/>Spark shadow job]
         S --> SB[(price_bars_1m_spark)]
     end
@@ -34,15 +59,29 @@ flowchart LR
         CG --> CAT[refresh_coin_catalog.py<br/>daily] --> CC[(coin_catalog)]
     end
 
-    LR --> D[Streamlit dashboard]
+    subgraph Warehouse[dbt, hourly]
+        LRH --> FR[(fct_coin_risk_hourly)]
+        FR --> W[(mart_trader_watchlist)]
+        FR --> SEM[Semantic layer<br/>MetricFlow]
+    end
+    LR --> W
+    CC --> W
+
+    W --> D[Streamlit dashboard<br/>trader watchlist]
+    W --> REST[FastAPI]
+    FR --> REST
+    W --> PBI[Power BI]
+    W --> DIG[Daily digest email]
+    LR --> AL[Risk alert email<br/>every 15 min]
+    LR --> D
     LP --> D
     CC --> D
     CR --> D
 ```
 
 Everything runs in Docker Compose: PostgreSQL 18, Kafka 3.8 (KRaft, no ZooKeeper), Confluent Schema
-Registry, the producer, the consumer, two scheduled jobs, a Spark Structured Streaming job and the
-dashboard.
+Registry, the producer, the consumer, the live risk job, a Spark Structured Streaming job, Dagster (which
+schedules dbt, the emails and the batch jobs), the API and the dashboard.
 
 ## Quickstart
 
@@ -65,13 +104,37 @@ To load 30 days of hourly CoinGecko history for the top 100 coins (the Batch his
 docker compose run --rm batch
 ```
 
-Useful commands (see `Makefile`): `make logs`, `make psql`, `make test`, `make down`.
+**Trader watchlist.** The watchlist, the API and the digest read tables built by dbt. Build them once by hand,
+then turn on the schedules in Dagster (http://localhost:3000), which start switched off:
+
+```bash
+make dbt-setup       # once: installs dbt and MetricFlow in .venv-dbt
+make dbt-build       # builds and tests the tables
+make mf-validate     # checks the semantic layer
+```
+
+Run the first `make dbt-build` after prices have arrived. The 24-hour and 7-day changes appear once there is
+that much score history.
+
+**Email alerts (optional).** Fill in the `SMTP_*` and `ALERT_EMAIL_*` values in `.env` (Gmail needs an app
+password), then run `docker compose up -d` again. Without them, emails are printed instead of sent. To run
+each one once:
+
+```bash
+make alerts          # coins that rose to HIGH or EXTREME since the last run
+make digest          # the daily summary
+```
+
+The alert level, the cooldown and the digest size are in `config/alerts.yaml`.
+
+Other useful commands (see `Makefile`): `make logs`, `make psql`, `make test`, `make down`.
 
 | Service | Address |
 |---------|---------|
 | Dashboard | http://localhost:8501 |
 | API docs | http://localhost:8010/docs |
 | PostgreSQL | `localhost:5433`, user and database from `POSTGRESQL_*` in `.env` |
+| Dagster | http://localhost:3000 |
 | Kafka | `localhost:9092` |
 | Schema Registry | http://localhost:8081 |
 | Spark UI | http://localhost:4040 |
@@ -113,6 +176,26 @@ prices are put on a 1-minute grid (a minute without an update keeps the last pri
 annualised volatility, the 24 h return and the maximum drawdown are combined into a 0-100
 percentile-based score and a LOW / MEDIUM / HIGH / EXTREME level.
 
+**Risk drivers and history.** Each score records its main driver: the component where the coin ranks highest
+against the other coins, with ties going to the heavier component. Every run also appends its scores to
+`live_risk_history` (30 days kept), and dbt rolls them up into one row per coin and hour that is kept forever.
+
+**Trader watchlist.** The dbt model `mart_trader_watchlist` has one row per scored coin: current risk, rank,
+main driver, market-cap tier, and the change against the score from 24 hours and 7 days ago. If the stream
+was paused at that time, the change is left empty instead of comparing with an older score.
+
+**Semantic layer.** Ten business metrics are defined once in MetricFlow, so every query uses the same
+definition. See [Metrics](#metrics-semantic-layer).
+
+**Email alerts and digest.** Every 15 minutes, coins that rose to HIGH or EXTREME go out in one email. A coin
+isn't repeated within 6 hours unless it climbs higher, and an alert that fails to send is retried. The daily
+digest lists the riskiest coins and the biggest 24 h movers.
+
+**Read-only API.** FastAPI serves the watchlist, single coins, hourly risk history and movers, with
+documentation at http://localhost:8010/docs. It has no login, so keep it on a trusted network.
+
+**Power BI.** [docs/powerbi.md](docs/powerbi.md) explains how to build a report on the same tables.
+
 **Spark shadow job.** Spark Structured Streaming builds the same 1-minute bars from the JSON topic into
 its own table, `price_bars_1m_spark`: a 2-minute watermark, de-duplication on `event_id` within the
 watermark, upserts from `foreachBatch`, and a checkpoint that survives restarts. Because both pipelines
@@ -127,7 +210,7 @@ API tier. On a Mac, `scripts/run_pipeline.sh` can run it from cron every hour; i
 market cap, resolving symbol collisions by market cap, with manual overrides in
 `config/symbol_overrides.yaml`.
 
-**Dashboard.** Streamlit, refreshed every 60 seconds: a ranked live risk table with filters, a 24 h price
+**Dashboard.** Streamlit, refreshed every 60 seconds: the trader watchlist, a ranked live risk table with filters, a 24 h price
 chart and risk features per coin, pipeline health (data freshness, rejected events, stream throughput,
 job runs) and the batch risk table.
 
@@ -141,12 +224,14 @@ job runs) and the batch risk table.
 | Symbols in the coin catalog | 978 |
 | Coins with hourly history (batch) | 101 |
 | CoinGecko calls per month | about 7,500 of the free plan's 10,000 |
-| Automated tests | 47 (44 unit, 3 PostgreSQL integration) |
+| Automated tests | 93 (81 unit, 9 PostgreSQL integration, 3 Dagster) |
+| dbt | 13 models, 1 snapshot, 33 tests |
+| Semantic layer metrics | 10 |
 
 ## Tech stack
 
 Python 3.12 · Kafka 3.8 (KRaft) · Confluent Schema Registry · Avro · Spark 4.0 Structured Streaming ·
-PostgreSQL 18 · SQLAlchemy · pandas · PyArrow / Parquet · confluent-kafka · Streamlit · Docker Compose ·
+PostgreSQL 18 · dbt · dbt MetricFlow · Dagster · FastAPI · SMTP email · SQLAlchemy · pandas · PyArrow / Parquet · confluent-kafka · Streamlit · Docker Compose ·
 pytest · Ruff · GitHub Actions
 
 ## Project structure
@@ -156,6 +241,7 @@ config/
   coins.yaml                coin universe (top 100 and exclusions)
   stream.yaml               poll interval and Kafka topics
   symbol_overrides.yaml     manual symbol -> CoinGecko id fixes
+  alerts.yaml               alert level, cooldown and digest size
 schemas/price_event.avsc    Avro schema for price events
 src/
   ingestion/coingecko.py    CoinGecko API client
@@ -167,14 +253,21 @@ src/
     avro_codec.py           Avro encoding with Schema Registry
     register_schema.py      registers the schema after a compatibility check
     spark_bars.py           Spark Structured Streaming shadow job
-  risk/live_features.py     volatility, drawdown, risk score
+  risk/live_features.py     volatility, drawdown, risk score, main driver
+  alerts/                   alert rules, email text and SMTP sender
   jobs/
     compute_live_risk.py    every 5 minutes
     refresh_coin_catalog.py daily
+    risk_alerts.py          every 15 minutes
+    daily_digest.py         daily
   pipeline/incremental.py   watermark windows for batch history
   transformation/, quality/ batch features, risk score and data checks
   database/                 schema, loaders, control tables (watermarks, audit)
-app/dashboard.py            Streamlit dashboard
+app/
+  dashboard.py              Streamlit dashboard
+  api.py, api_queries.py    read-only FastAPI service
+transform/                  dbt models, tests and the MetricFlow semantic layer
+orchestration/              Dagster assets, jobs and schedules
 main.py                     batch history pipeline
 scripts/                    operational tools (below)
 tests/                      unit + PostgreSQL integration tests
@@ -197,6 +290,11 @@ Operational tools in `scripts/`:
 | `price_bars_1m` | one row per coin per minute with an update (8 days kept) | consumer |
 | `price_bars_1m_spark` | the same bars, built by Spark | Spark job |
 | `live_risk` | one row per scored coin | live risk job |
+| `live_risk_history` | one row per scored coin per run (30 days kept) | live risk job |
+| `marts.fct_coin_risk_hourly` | one row per coin per hour (kept forever) | dbt |
+| `marts.mart_trader_watchlist` | one row per scored coin, with 24 h and 7 d changes | dbt |
+| `risk_alert_state` | one row per coin, its level at the last alert run | risk alert job |
+| `risk_alert_log` | one row per alerted coin or digest | risk alert and digest jobs |
 | `coin_catalog` | one row per symbol | coin catalog job |
 | `current_risk` | one row per coin (CoinGecko history) | batch pipeline |
 | `pipeline_watermarks` | one row per pipeline and coin | batch pipeline |
@@ -206,7 +304,24 @@ Operational tools in `scripts/`:
 ## Metrics (semantic layer)
 
 Business metrics are defined once, in `transform/models/semantic/_semantic_models.yml`, and queried with
-MetricFlow (needs `make dbt-setup` and one `make dbt-build` first):
+MetricFlow:
+
+| Metric | Definition | Grain |
+|---|---|---|
+| `avg_risk_score` | average 0-100 risk score | coin, hour |
+| `max_risk_score` | highest risk score | coin, hour |
+| `coins_scored` | number of different coins with a score | coin, hour |
+| `high_risk_coins` | number of different coins at HIGH or EXTREME | coin, hour |
+| `high_risk_share` | `high_risk_coins` / `coins_scored` | coin, hour |
+| `avg_vol_24h` | average 24 h volatility, annualized | coin, hour |
+| `avg_max_drawdown_24h` | average 24 h maximum drawdown | coin, hour |
+| `avg_risk_score_change_24h` | `avg_risk_score` minus its value one day earlier | coin, hour |
+| `avg_realized_vol` | average daily realized volatility, annualized | coin, day |
+| `avg_daily_return` | average daily return | coin, day |
+
+All of them can be grouped by time, coin name and market-cap tier; the hourly ones also by risk level and main
+driver. Without a time filter they cover the whole history. Examples (they need `make dbt-setup` and one
+`make dbt-build` first):
 
 ```bash
 make mf ARGS="--metrics avg_risk_score,high_risk_coins --group-by coin__market_cap_tier"
@@ -248,11 +363,13 @@ python3 -m venv venv
 venv/bin/pip install -r requirements.txt -r requirements-dev.txt
 make test       # unit tests
 make test-db    # PostgreSQL integration tests in a throwaway container
+make test-dagster  # Dagster definitions and job selections, in the Docker image
 make lint
 ```
 
-CI runs lint, unit tests, integration tests against a PostgreSQL service container, and a Docker build on
-every push.
+CI runs lint, unit tests, integration tests against a PostgreSQL service container, a dbt build with
+semantic layer validation, and a Docker build with the Dagster tests, on every push to `main` and `dev` and on
+every pull request.
 
 ## Limitations and next steps
 
@@ -262,5 +379,8 @@ every push.
   few minutes, so the first poll is rejected as `event_time_in_future` and lands in the dead-letter topic.
 - Single Kafka broker with replication factor 1; production would use 3 brokers.
 - Bronze is on local disk; object storage (S3) would be the production choice.
-- Health checks are on the dashboard but don't send alerts yet.
+- Pipeline health checks are on the dashboard but don't send alerts yet; the emails are about coin risk only.
+- Risk scores are relative (riskier than the rest of the market), not absolute, and not financial advice.
+- The semantic layer is queried with the MetricFlow CLI; serving it to BI tools over an API needs dbt Cloud or
+  a tool like Cube.
 - One data source; a second one (an exchange API) would allow cross-checking prices.
