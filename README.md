@@ -70,6 +70,7 @@ Useful commands (see `Makefile`): `make logs`, `make psql`, `make test`, `make d
 | Service | Address |
 |---------|---------|
 | Dashboard | http://localhost:8501 |
+| API docs | http://localhost:8010/docs |
 | PostgreSQL | `localhost:5433`, user and database from `POSTGRESQL_*` in `.env` |
 | Kafka | `localhost:9092` |
 | Schema Registry | http://localhost:8081 |
