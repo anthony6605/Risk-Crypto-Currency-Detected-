@@ -98,6 +98,43 @@ def riskcoin_dbt(context: dg.AssetExecutionContext, dbt: DbtCliResource):
     yield from dbt.cli(["build"], context=context).stream()
 
 
+# ---------------------------------------------------------------- emails to the trader
+@dg.asset(
+    deps=[dg.AssetKey(["riskcoin", "live_risk"])],
+    group_name="alerts",
+    retry_policy=RETRY,
+    kinds={"python"},
+    description="One email with the coins that rose to a high risk level (config/alerts.yaml).",
+)
+def risk_alerts(context: dg.AssetExecutionContext):
+    from src.database.connection import get_engine
+    from src.database.schema import create_tables
+    from src.jobs.risk_alerts import run_once
+
+    engine = get_engine()
+    create_tables(engine)
+    result = run_once(engine)
+    return dg.MaterializeResult(metadata={"alerts": result["alerts"], "status": result["status"]})
+
+
+@dg.asset(
+    deps=[dg.AssetKey(["marts", "mart_trader_watchlist"])],
+    group_name="alerts",
+    retry_policy=RETRY,
+    kinds={"python"},
+    description="Daily email: riskiest coins and the biggest risk changes.",
+)
+def risk_digest(context: dg.AssetExecutionContext):
+    from src.database.connection import get_engine
+    from src.database.schema import create_tables
+    from src.jobs.daily_digest import run_once
+
+    engine = get_engine()
+    create_tables(engine)
+    result = run_once(engine)
+    return dg.MaterializeResult(metadata={"coins": result["coins"], "status": result["status"]})
+
+
 # ---------------------------------------------------------------- checks
 @dg.asset_check(asset=dg.AssetKey(["riskcoin", "price_bars_1m"]), blocking=False)
 def price_bars_are_fresh():
@@ -117,11 +154,14 @@ def price_bars_are_fresh():
 # ---------------------------------------------------------------- jobs and schedules
 catalog_job = dg.define_asset_job(
     "daily_catalog",
-    selection=dg.AssetSelection.assets(coin_catalog).downstream(),
+    # Without the digest: it's downstream of the catalog too, and would be emailed twice a day
+    selection=dg.AssetSelection.assets(coin_catalog).downstream() - dg.AssetSelection.assets(risk_digest),
 )
 dbt_job = dg.define_asset_job("hourly_dbt", selection=dg.AssetSelection.assets(riskcoin_dbt))
 history_job = dg.define_asset_job("history_backfill", selection=dg.AssetSelection.assets(coingecko_history))
 lake_job = dg.define_asset_job("hourly_lake", selection=dg.AssetSelection.assets(iceberg_price_events))
+alerts_job = dg.define_asset_job("risk_alerts_job", selection=dg.AssetSelection.assets(risk_alerts))
+digest_job = dg.define_asset_job("daily_digest", selection=dg.AssetSelection.assets(risk_digest))
 health_job = dg.define_asset_job("stream_health", selection=dg.AssetSelection.checks(price_bars_are_fresh))
 
 schedules = [
@@ -132,13 +172,19 @@ schedules = [
     dg.ScheduleDefinition(job=history_job, cron_schedule="5 4 * * *", execution_timezone="UTC"),
     # At :20, so the previous hour's Bronze files have settled
     dg.ScheduleDefinition(job=lake_job, cron_schedule="20 * * * *", execution_timezone="UTC"),
+    dg.ScheduleDefinition(job=alerts_job, cron_schedule="*/15 * * * *", execution_timezone="UTC"),
+    # 8:20 am US Eastern in winter, after the hourly dbt run at :10
+    dg.ScheduleDefinition(job=digest_job, cron_schedule="20 13 * * *", execution_timezone="UTC"),
     dg.ScheduleDefinition(job=health_job, cron_schedule="*/15 * * * *", execution_timezone="UTC"),
 ]
 
 defs = dg.Definitions(
-    assets=[*stream_tables, coin_catalog, coingecko_history, iceberg_price_events, riskcoin_dbt],
+    assets=[
+        *stream_tables, coin_catalog, coingecko_history, iceberg_price_events, riskcoin_dbt,
+        risk_alerts, risk_digest,
+    ],
     asset_checks=[price_bars_are_fresh],
-    jobs=[catalog_job, dbt_job, history_job, lake_job, health_job],
+    jobs=[catalog_job, dbt_job, history_job, lake_job, alerts_job, digest_job, health_job],
     schedules=schedules,
     resources={"dbt": DbtCliResource(project_dir=dbt_project)},
 )

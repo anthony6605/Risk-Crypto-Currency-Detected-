@@ -95,6 +95,10 @@ jobs:
       - run: docker compose config --quiet
       - run: docker build -t riskcoin-app .
       - run: docker run --rm riskcoin-app dagster definitions validate -m orchestration.definitions
+      # Dagster is only installed in this image, so the unit job skips these tests
+      - run: >
+          docker run --rm riskcoin-app
+          sh -c "pip install -q -r requirements-dev.txt && pytest -q tests/test_orchestration.py"
       - run: >
           docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
           prom/prometheus:v3.15.1 check config /etc/prometheus/prometheus.yml
