@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from src.risk.live_features import WEIGHTS, compute_features, score_risk
+from src.risk.live_features import DRIVER_TIE_ORDER, WEIGHTS, compute_features, score_risk
 
 START = datetime(2026, 10, 25, tzinfo=timezone.utc)
 
@@ -53,19 +53,40 @@ def test_score_risk_handles_no_coins():
     assert "main_driver" in scored.columns
 
 
-def test_main_driver_is_the_component_that_adds_the_most():
-    # DROP has by far the deepest drawdown but the calmest prices otherwise
-    features = pd.DataFrame({
-        "base_asset": ["DROP", "A", "B", "C"],
-        "vol_24h": [0.1, 0.5, 0.6, 0.9],
-        "vol_1h": [0.1, 0.5, 0.6, 0.9],
-        "max_drawdown_24h": [-0.60, -0.02, -0.03, -0.04],
-        "return_24h": [0.001, 0.01, 0.02, 0.03],
-    })
-    scored = score_risk(features).set_index("base_asset")
-    assert scored.loc["DROP", "main_driver"] == "drawdown"
-    assert scored.loc["C", "main_driver"] == "vol_24h"
+def features_for(**columns):
+    return pd.DataFrame({"base_asset": ["X", "A", "B", "C"], **columns})
+
+
+def test_main_driver_is_where_the_coin_stands_out_most():
+    # X has by far the deepest drawdown, but its volatility is only second highest. Weighted
+    # by share of the score, vol_24h would win (0.40 x 0.75 > 0.25 x 1.0).
+    scored = score_risk(features_for(
+        vol_24h=[0.8, 0.5, 0.6, 0.9],
+        vol_1h=[0.8, 0.5, 0.6, 0.9],
+        max_drawdown_24h=[-0.60, -0.02, -0.03, -0.04],
+        return_24h=[0.01, 0.02, 0.03, 0.04],
+    )).set_index("base_asset")
+    assert scored.loc["X", "main_driver"] == "drawdown"
     assert set(scored["main_driver"]) <= set(WEIGHTS)
+
+
+def test_main_driver_ties_go_to_the_heavier_component():
+    assert DRIVER_TIE_ORDER == ["vol_24h", "drawdown", "vol_1h", "abs_return"]
+
+    # X ranks highest in everything, then in everything but vol_24h, and so on
+    highest, lowest = [0.9, 0.1, 0.2, 0.3], [0.1, 0.2, 0.3, 0.4]
+    for tied_from, expected in enumerate(DRIVER_TIE_ORDER):
+        values = {
+            name: highest if position >= tied_from else lowest
+            for position, name in enumerate(DRIVER_TIE_ORDER)
+        }
+        scored = score_risk(features_for(
+            vol_24h=values["vol_24h"],
+            vol_1h=values["vol_1h"],
+            max_drawdown_24h=[-value for value in values["drawdown"]],
+            return_24h=values["abs_return"],
+        )).set_index("base_asset")
+        assert scored.loc["X", "main_driver"] == expected
 
 
 def test_quiet_coin_is_not_made_to_look_more_volatile():
