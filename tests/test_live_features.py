@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from src.risk.live_features import compute_features, score_risk
+from src.risk.live_features import WEIGHTS, compute_features, score_risk
 
 START = datetime(2026, 10, 25, tzinfo=timezone.utc)
 
@@ -50,6 +50,22 @@ def test_score_risk_handles_no_coins():
     scored = score_risk(compute_features(bars_for("X", [1.0])))
     assert scored.empty
     assert "risk_score" in scored.columns
+    assert "main_driver" in scored.columns
+
+
+def test_main_driver_is_the_component_that_adds_the_most():
+    # DROP has by far the deepest drawdown but the calmest prices otherwise
+    features = pd.DataFrame({
+        "base_asset": ["DROP", "A", "B", "C"],
+        "vol_24h": [0.1, 0.5, 0.6, 0.9],
+        "vol_1h": [0.1, 0.5, 0.6, 0.9],
+        "max_drawdown_24h": [-0.60, -0.02, -0.03, -0.04],
+        "return_24h": [0.001, 0.01, 0.02, 0.03],
+    })
+    scored = score_risk(features).set_index("base_asset")
+    assert scored.loc["DROP", "main_driver"] == "drawdown"
+    assert scored.loc["C", "main_driver"] == "vol_24h"
+    assert set(scored["main_driver"]) <= set(WEIGHTS)
 
 
 def test_quiet_coin_is_not_made_to_look_more_volatile():

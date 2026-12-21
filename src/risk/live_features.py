@@ -58,11 +58,12 @@ def compute_features(bars, min_bars=MIN_BARS):
 
 
 def score_risk(features):
-    """Add risk_score (0-100) and risk_level, ranking coins against each other."""
+    """Add risk_score (0-100), risk_level and main_driver, ranking coins against each other."""
     scored = features.copy()
     if scored.empty:
         scored["risk_score"] = pd.Series(dtype=float)
         scored["risk_level"] = pd.Series(dtype=str)
+        scored["main_driver"] = pd.Series(dtype=str)
         return scored
 
     components = {
@@ -72,7 +73,10 @@ def score_risk(features):
         "abs_return": scored["return_24h"].abs(),
     }
 
-    score = sum(WEIGHTS[name] * values.rank(pct=True) for name, values in components.items())
+    contributions = {
+        name: WEIGHTS[name] * values.rank(pct=True) for name, values in components.items()
+    }
+    score = sum(contributions.values())
     scored["risk_score"] = (score * 100).round(1)
     scored["risk_level"] = pd.cut(
         scored["risk_score"],
@@ -80,4 +84,6 @@ def score_risk(features):
         labels=["LOW", "MEDIUM", "HIGH", "EXTREME"],
         include_lowest=True,
     ).astype(str)
+    # The component that adds the most to the score: vol_24h, vol_1h, drawdown or abs_return
+    scored["main_driver"] = pd.DataFrame(contributions).idxmax(axis=1)
     return scored
