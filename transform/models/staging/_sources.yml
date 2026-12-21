@@ -18,5 +18,12 @@ sources:
         description: Exchange symbol to CoinGecko id mapping, refreshed daily.
       - name: live_risk
         description: Latest live risk score per coin, refreshed every 5 minutes.
+      - name: live_risk_history
+        description: Every live risk score, appended every 5 minutes (30 days retained).
+        config:
+          loaded_at_field: computed_at
+          freshness:
+            warn_after: {count: 15, period: minute}
+            error_after: {count: 60, period: minute}
       - name: pipeline_audit
         description: One row per job run, coin or stream batch.
