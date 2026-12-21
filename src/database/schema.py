@@ -216,6 +216,39 @@ def create_tables(engine):
         "CREATE INDEX IF NOT EXISTS idx_live_risk_history_computed_at ON live_risk_history (computed_at);"
     )
 
+    # ==================================================
+    # RISK ALERTS (emails to the trader)
+    # ==================================================
+
+    # What each coin looked like at the last alert run, to detect level changes
+    create_risk_alert_state = text(
+        """
+        CREATE TABLE IF NOT EXISTS risk_alert_state (
+            base_asset          VARCHAR(30) PRIMARY KEY,
+            last_level          VARCHAR(20) NOT NULL,
+            last_alerted_level  VARCHAR(20),
+            last_alerted_at     TIMESTAMPTZ,
+            updated_at          TIMESTAMPTZ NOT NULL
+        );
+        """
+    )
+
+    # alert_type: LEVEL_UP or DIGEST. status: SENT, DRY_RUN or FAILED
+    create_risk_alert_log = text(
+        """
+        CREATE TABLE IF NOT EXISTS risk_alert_log (
+            id          BIGSERIAL PRIMARY KEY,
+            alert_type  VARCHAR(20) NOT NULL,
+            base_asset  VARCHAR(30),
+            old_level   VARCHAR(20),
+            new_level   VARCHAR(20),
+            risk_score  DOUBLE PRECISION,
+            status      VARCHAR(20) NOT NULL,
+            sent_at     TIMESTAMPTZ NOT NULL
+        );
+        """
+    )
+
     with engine.begin() as connection:
 
         # Several programs call create_tables when they start (the batch, the
@@ -263,4 +296,10 @@ def create_tables(engine):
         )
         connection.execute(
             create_live_risk_history_index
+        )
+        connection.execute(
+            create_risk_alert_state
+        )
+        connection.execute(
+            create_risk_alert_log
         )

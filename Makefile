@@ -1,5 +1,6 @@
 # One-word commands for the RiskCoin stack, e.g. `make up` or `make test`.
-.PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs mf mf-validate
+.PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs mf mf-validate \
+	alerts digest test-dagster
 
 # Use the project's virtual environment when there is one
 PYTHON := $(if $(wildcard venv/bin/python),venv/bin/python,python3)
@@ -34,6 +35,13 @@ test-db:
 		$(PYTHON) -m pytest -q tests/test_db_upserts.py; \
 		status=$$?; docker stop riskcoin_test_db > /dev/null; exit $$status
 
+# Dagster is only installed in the Docker image, so its tests run there
+test-dagster:
+	docker build -q -t riskcoin-app .
+	docker run --rm riskcoin-app dagster definitions validate -m orchestration.definitions
+	docker run --rm riskcoin-app sh -c \
+		"pip install -q --root-user-action=ignore -r requirements-dev.txt && pytest -q tests/test_orchestration.py"
+
 lint:
 	$(PYTHON) -m ruff check .
 
@@ -49,6 +57,13 @@ catalog:
 # Any Dagster job, e.g. make job JOB=hourly_dbt
 job:
 	$(DAGSTER_JOB) $(JOB)
+
+# Risk emails, one run each. They are only printed until SMTP is set up in .env.
+alerts:
+	$(PYTHON) -m src.jobs.risk_alerts
+
+digest:
+	$(PYTHON) -m src.jobs.daily_digest
 
 # Uses the user and database the postgres container was created with (.env)
 psql:
