@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
+from src.alerts.emails import DRIVER_NOTE, driver_label  # noqa: E402
 from src.database.connection import get_engine  # noqa: E402
 from src.risk.live_features import MIN_BARS  # noqa: E402
 
@@ -87,6 +88,21 @@ WHERE base_asset = :base_asset
 ORDER BY price_date
 """
 
+WATCHLIST_SQL = """
+SELECT risk_rank, base_asset, coin_name AS name, market_cap_tier, risk_level, risk_score,
+       risk_change_24h, risk_change_7d, main_driver
+FROM marts.mart_trader_watchlist
+ORDER BY risk_rank, base_asset
+"""
+
+RISK_HISTORY_SQL = """
+SELECT hour_start, risk_score
+FROM marts.fct_coin_risk_hourly
+WHERE base_asset = :base_asset
+  AND hour_start >= CURRENT_TIMESTAMP - INTERVAL '7 days'
+ORDER BY hour_start
+"""
+
 THROUGHPUT_SQL = """
 SELECT
     to_timestamp(floor(EXTRACT(EPOCH FROM started_at) / 600) * 600) AS period,
@@ -154,6 +170,34 @@ def format_pct(value, digits=2):
     return "n/a" if pd.isna(value) else f"{value:.{digits}f}%"
 
 
+def format_change(change):
+    """A risk score change with its direction, e.g. ▲ +5.0"""
+    if change is None or pd.isna(change):
+        return "n/a"
+    if change == 0:
+        return "0.0"
+    return f"{'▲' if change > 0 else '▼'} {change:+.1f}"
+
+
+def filter_coins(coins, levels, search):
+    """Coins at the selected risk levels whose symbol or name contains the search text."""
+    filtered = coins[coins["risk_level"].isin(levels)]
+    if search:
+        term = search.lower()
+        filtered = filtered[
+            filtered["base_asset"].str.lower().str.contains(term, regex=False)
+            | filtered["name"].str.lower().str.contains(term, regex=False)
+        ]
+    return filtered
+
+
+def top_movers(watchlist, rising, count=5):
+    """The coins whose risk score rose (or fell) the most in 24 hours."""
+    change = watchlist["risk_change_24h"]
+    moved = watchlist[change > 0] if rising else watchlist[change < 0]
+    return moved.sort_values("risk_change_24h", ascending=not rising).head(count)
+
+
 def pipeline_status(health):
     """("ok" | "warming" | "attention", message) for the health row. No I/O, so it's unit tested."""
     problems = []
@@ -206,22 +250,89 @@ def waiting_for_data(best_bars):
     st.progress(min(best_bars / MIN_BARS, 1.0), text=f"Closest coin: {best_bars} of {MIN_BARS} updates")
 
 
+def movers_table(title, coins):
+    st.subheader(title)
+    if coins.empty:
+        st.caption("None right now.")
+        return
+    st.dataframe(
+        coins[["base_asset", "risk_change_24h", "risk_score", "risk_level"]]
+        .style.format({"risk_change_24h": format_change, "risk_score": "{:.1f}"}),
+        hide_index=True,
+        width="stretch",
+        column_config={"base_asset": "Symbol", "risk_change_24h": "24h change",
+                       "risk_score": "Score", "risk_level": "Level"},
+    )
+
+
+def watchlist_tab(health, levels, search):
+    try:
+        watchlist = query(WATCHLIST_SQL)
+    except pd.errors.DatabaseError:  # pandas' wrapper; here the dbt table doesn't exist yet
+        st.info("The watchlist appears after the first hourly dbt run (or run: make dbt-build).")
+        return
+    if watchlist.empty:
+        if health.coins_scored == 0:
+            waiting_for_data(int(health.best_bars_24h))
+        else:
+            st.info("Coins are scored. The watchlist fills in on the next hourly dbt run "
+                    "(or run: make dbt-build).")
+        return
+
+    risers, fallers = top_movers(watchlist, rising=True), top_movers(watchlist, rising=False)
+    cols = st.columns(3)
+    cols[0].metric("Coins scored", len(watchlist))
+    cols[1].metric("At HIGH or EXTREME risk", int(watchlist["risk_level"].isin(["HIGH", "EXTREME"]).sum()))
+    if risers.empty:
+        cols[2].metric("Biggest 24h riser", "none")
+    else:
+        top = risers.iloc[0]
+        cols[2].metric("Biggest 24h riser", f"{top.base_asset} {top.risk_change_24h:+.1f}")
+
+    left, right = st.columns(2)
+    with left:
+        movers_table("Rising risk (24h)", risers)
+    with right:
+        movers_table("Falling risk (24h)", fallers)
+
+    st.subheader("Full watchlist")
+    filtered = filter_coins(watchlist, levels, search)
+    table = filtered.assign(main_driver=filtered["main_driver"].map(driver_label))
+    st.dataframe(
+        # Styled rather than converted to text, so sorting by a change column stays numeric
+        table.style.format({"risk_change_24h": format_change, "risk_change_7d": format_change}),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "risk_rank": "Rank",
+            "base_asset": "Symbol",
+            "name": "Name",
+            "market_cap_tier": "Tier",
+            "risk_level": "Level",
+            "risk_score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%.1f"),
+            "risk_change_24h": "24h change",
+            "risk_change_7d": "7d change",
+            "main_driver": "Main driver",
+        },
+    )
+    st.caption(f"{len(filtered)} of {len(watchlist)} scored coins. {DRIVER_NOTE}")
+
+    st.subheader("Risk score, last 7 days")
+    choice = st.selectbox("Coin", watchlist["base_asset"] + " · " + watchlist["name"], key="watchlist_coin")
+    history = query(RISK_HISTORY_SQL, base_asset=choice.split(" · ")[0])
+    if history.empty:
+        st.info("No hourly scores for this coin yet.")
+    else:
+        st.line_chart(history.set_index("hour_start")["risk_score"])
+
+
 def live_risk_tab(health, levels, min_volume, search):
     risk = query(RISK_SQL)
     if risk.empty:
         waiting_for_data(int(health.best_bars_24h))
         return
 
-    filtered = risk[
-        risk["risk_level"].isin(levels)
-        & (risk["volume_24h_quote"].fillna(0) >= min_volume)
-    ]
-    if search:
-        term = search.lower()
-        filtered = filtered[
-            filtered["base_asset"].str.lower().str.contains(term, regex=False)
-            | filtered["name"].str.lower().str.contains(term, regex=False)
-        ]
+    filtered = filter_coins(risk[risk["volume_24h_quote"].fillna(0) >= min_volume], levels, search)
 
     left, right = st.columns([3, 1])
     with left:
@@ -319,9 +430,11 @@ def batch_tab():
 @st.fragment(run_every=f"{REFRESH_SECONDS}s")
 def live_page(levels, min_volume, search):
     health = health_section()
-    tab_risk, tab_coin, tab_pipeline, tab_batch = st.tabs(
-        ["Live risk", "Coin detail", "Pipeline", "Batch history"]
+    tab_watchlist, tab_risk, tab_coin, tab_pipeline, tab_batch = st.tabs(
+        ["Trader watchlist", "Live risk", "Coin detail", "Pipeline", "Batch history"]
     )
+    with tab_watchlist:
+        watchlist_tab(health, levels, search)
     with tab_risk:
         live_risk_tab(health, levels, min_volume, search)
     with tab_coin:

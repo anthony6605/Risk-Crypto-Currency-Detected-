@@ -11,6 +11,9 @@ WEIGHTS = {
     "abs_return": 0.15,
 }
 
+# idxmax takes the first column on a tie, so the heavier component wins
+DRIVER_TIE_ORDER = sorted(WEIGHTS, key=WEIGHTS.get, reverse=True)
+
 FEATURE_COLUMNS = [
     "base_asset", "price", "return_24h", "vol_1h", "vol_24h", "max_drawdown_24h", "bars_24h",
 ]
@@ -58,11 +61,12 @@ def compute_features(bars, min_bars=MIN_BARS):
 
 
 def score_risk(features):
-    """Add risk_score (0-100) and risk_level, ranking coins against each other."""
+    """Add risk_score (0-100), risk_level and main_driver, ranking coins against each other."""
     scored = features.copy()
     if scored.empty:
         scored["risk_score"] = pd.Series(dtype=float)
         scored["risk_level"] = pd.Series(dtype=str)
+        scored["main_driver"] = pd.Series(dtype=str)
         return scored
 
     components = {
@@ -72,7 +76,8 @@ def score_risk(features):
         "abs_return": scored["return_24h"].abs(),
     }
 
-    score = sum(WEIGHTS[name] * values.rank(pct=True) for name, values in components.items())
+    ranks = pd.DataFrame({name: values.rank(pct=True) for name, values in components.items()})
+    score = sum(WEIGHTS[name] * ranks[name] for name in components)
     scored["risk_score"] = (score * 100).round(1)
     scored["risk_level"] = pd.cut(
         scored["risk_score"],
@@ -80,4 +85,7 @@ def score_risk(features):
         labels=["LOW", "MEDIUM", "HIGH", "EXTREME"],
         include_lowest=True,
     ).astype(str)
+    # Where the coin stands out most vs other coins: its highest rank, not its largest weighted
+    # share of the score, which would be vol_24h for almost every high-risk coin
+    scored["main_driver"] = ranks[DRIVER_TIE_ORDER].idxmax(axis=1)
     return scored

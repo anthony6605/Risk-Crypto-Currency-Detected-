@@ -9,6 +9,13 @@ x-docker-env: &docker-env
   POSTGRESQL_PORT: "5432"
   SCHEMA_REGISTRY_URL: http://schema-registry:8081
   S3_ENDPOINT: http://lake:9000
+  # Optional: without SMTP_HOST and ALERT_EMAIL_TO, alert emails are printed instead of sent
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+  ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
 
 # Shared settings for every service built from this project's Dockerfile.
 # (No shared "image:" name: several services building one tag in parallel collide.
@@ -283,6 +290,14 @@ services:
       --browser.gatherUsageStats=false
     ports:
       - "8501:8501"
+
+  # Read-only API on the dbt marts. Docs: http://localhost:8010/docs (the producer's
+  # metrics already use 8000)
+  api:
+    <<: *app
+    command: uvicorn app.api:app --host 0.0.0.0 --port 8010
+    ports:
+      - "8010:8010"
 
   # Only runs when asked: docker compose run --rm batch
   batch:

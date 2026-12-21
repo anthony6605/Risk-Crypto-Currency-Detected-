@@ -1,0 +1,5 @@
+min_level: HIGH        # alert when a coin rises to this level or above
+cooldown_hours: 6      # don't repeat an alert for the same coin within this window
+digest:
+  top_n: 10            # riskiest coins in the daily email
+  movers_n: 5          # biggest risers and fallers in the daily email
