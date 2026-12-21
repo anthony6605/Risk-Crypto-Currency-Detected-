@@ -2,9 +2,7 @@
 
 [![CI](https://github.com/anthony6605/Risk-Crypto-Currency-Detected-/actions/workflows/ci.yml/badge.svg)](https://github.com/anthony6605/Risk-Crypto-Currency-Detected-/actions/workflows/ci.yml)
 
-Crypto risk monitoring for the top 100 coins: CoinGecko prices are polled every 10 minutes and sent
-through Kafka into PostgreSQL (micro-batch ingestion from a REST API), where each coin gets a volatility
-and drawdown based risk score every 5 minutes, shown on a Streamlit dashboard.
+Crypto risk monitoring for the top 100 coins: CoinGecko prices are polled every 10 minutes and sent through Kafka into PostgreSQL (micro-batch ingestion from a REST API), where each coin gets a volatility and drawdown based risk score every 5 minutes, shown on a Streamlit dashboard.
 
 ![Trader watchlist tab](docs/dashboard-trader-watchlist.png)
 
