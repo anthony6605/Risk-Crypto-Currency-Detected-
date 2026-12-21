@@ -1,6 +1,6 @@
 # One-word commands for the RiskCoin stack, e.g. `make up` or `make test`.
 .PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs mf mf-validate \
-	alerts digest test-dagster
+	alerts digest api test-dagster
 
 # Use the project's virtual environment when there is one
 PYTHON := $(if $(wildcard venv/bin/python),venv/bin/python,python3)
@@ -64,6 +64,10 @@ alerts:
 
 digest:
 	$(PYTHON) -m src.jobs.daily_digest
+
+# Runs the API on your Mac with reload; stop the Docker one first (docker compose stop api)
+api:
+	$(PYTHON) -m uvicorn app.api:app --port 8010 --reload
 
 # Uses the user and database the postgres container was created with (.env)
 psql:

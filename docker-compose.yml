@@ -291,6 +291,14 @@ services:
     ports:
       - "8501:8501"
 
+  # Read-only API on the dbt marts. Docs: http://localhost:8010/docs (the producer's
+  # metrics already use 8000)
+  api:
+    <<: *app
+    command: uvicorn app.api:app --host 0.0.0.0 --port 8010
+    ports:
+      - "8010:8010"
+
   # Only runs when asked: docker compose run --rm batch
   batch:
     <<: *app
