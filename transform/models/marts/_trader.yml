@@ -1,0 +1,78 @@
+version: 2
+
+models:
+  - name: fct_coin_risk_hourly
+    description: >
+      One row per coin per hour with the last live risk score of that hour. Built
+      incrementally from live_risk_history and kept forever.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [base_asset, hour_start]
+    columns:
+      - name: base_asset
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_coin')
+                field: base_asset
+      - name: hour_start
+        data_tests: [not_null]
+      - name: risk_score
+        data_tests: [not_null]
+      - name: risk_level
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["LOW", "MEDIUM", "HIGH", "EXTREME"]
+      - name: main_driver
+        description: The risk component where the coin stands out most vs other coins.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["vol_24h", "vol_1h", "drawdown", "abs_return"]
+
+  - name: mart_trader_watchlist
+    description: >
+      The trader watchlist: every currently scored coin with its risk level, main driver,
+      rank, and change in risk score since about 24 hours and 7 days ago.
+    columns:
+      - name: base_asset
+        data_tests: [unique, not_null]
+      - name: level_trend_24h
+        description: UP or DOWN when the risk level changed since 24 h ago, NEW when there is no score to compare.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["UP", "DOWN", "SAME", "NEW"]
+
+  - name: metricflow_time_spine_hourly
+    description: Hourly time spine used by the MetricFlow semantic layer.
+    time_spine:
+      standard_granularity_column: date_hour
+    columns:
+      - name: date_hour
+        granularity: hour
+
+unit_tests:
+  - name: watchlist_flags_level_changes_against_24h_ago
+    model: mart_trader_watchlist
+    given:
+      - input: ref('stg_live_risk')
+        rows:
+          - {base_asset: SOL, risk_score: 80, risk_level: EXTREME, computed_at: "2026-12-20 12:00:00+00"}
+          - {base_asset: BTC, risk_score: 20, risk_level: LOW, computed_at: "2026-12-20 12:00:00+00"}
+          - {base_asset: NEW, risk_score: 40, risk_level: MEDIUM, computed_at: "2026-12-20 12:00:00+00"}
+      - input: ref('fct_coin_risk_hourly')
+        rows:
+          - {base_asset: SOL, hour_start: "2026-12-19 12:00:00+00", risk_score: 55, risk_level: HIGH}
+          - {base_asset: BTC, hour_start: "2026-12-19 12:00:00+00", risk_score: 30, risk_level: MEDIUM}
+      - input: ref('dim_coin')
+        rows:
+          - {base_asset: SOL, coin_name: Solana, market_cap_tier: mega}
+    expect:
+      rows:
+        - {base_asset: SOL, level_trend_24h: UP, risk_change_24h: 25.0, market_cap_tier: mega}
+        - {base_asset: BTC, level_trend_24h: DOWN, risk_change_24h: -10.0, market_cap_tier: unranked}
+        - {base_asset: NEW, level_trend_24h: NEW, risk_change_24h: null, market_cap_tier: unranked}

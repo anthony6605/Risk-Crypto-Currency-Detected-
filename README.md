@@ -202,6 +202,19 @@ Operational tools in `scripts/`:
 | `pipeline_audit` | one row per run, coin or stream flush | every job |
 | view `live_prices_enriched` | live prices joined to the catalog | |
 
+## Metrics (semantic layer)
+
+Business metrics are defined once, in `transform/models/semantic/_semantic_models.yml`, and queried with
+MetricFlow (needs `make dbt-setup` and one `make dbt-build` first):
+
+```bash
+make mf ARGS="--metrics avg_risk_score,high_risk_coins --group-by coin__market_cap_tier"
+make mf ARGS="--metrics avg_risk_score,avg_risk_score_change_24h --group-by metric_time__day --order -metric_time__day --limit 7"
+```
+
+`make mf` runs `mf query` in `transform/` with the dbt virtualenv and the settings from `.env`. Metrics with
+an `offset_window` (`avg_risk_score_change_24h`) must be grouped by `metric_time`, not `risk_hour`.
+
 ## Design decisions
 
 - **CoinGecko as the only source.** One `/coins/markets` call returns all 100 coins, so polling every 10

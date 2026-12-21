@@ -1,5 +1,5 @@
 # One-word commands for the RiskCoin stack, e.g. `make up` or `make test`.
-.PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs
+.PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs mf mf-validate
 
 # Use the project's virtual environment when there is one
 PYTHON := $(if $(wildcard venv/bin/python),venv/bin/python,python3)
@@ -76,3 +76,14 @@ dbt:
 dbt-docs:
 	$(DBT) docs generate --profiles-dir .
 	$(DBT) docs serve --profiles-dir . --port 8080
+
+# The MetricFlow semantic layer (transform/models/semantic). mf reads the manifest that dbt writes.
+MF := cd transform && ../.venv-dbt/bin/dotenv -f ../.env run -- ../.venv-dbt/bin/mf
+
+mf-validate:
+	$(DBT) parse --profiles-dir .
+	$(MF) validate-configs
+
+# Any metric query, e.g. make mf ARGS="--metrics avg_risk_score --group-by coin__market_cap_tier"
+mf:
+	$(MF) query $(ARGS)
