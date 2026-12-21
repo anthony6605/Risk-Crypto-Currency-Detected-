@@ -185,7 +185,7 @@ def create_tables(engine):
         """
     )
 
-    # Migration: the risk component that adds the most to each score
+    # Migration: the risk component where the coin stands out most vs other coins
     add_main_driver = text(
         "ALTER TABLE live_risk ADD COLUMN IF NOT EXISTS main_driver VARCHAR(20);"
     )
