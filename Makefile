@@ -1,5 +1,6 @@
 # One-word commands for the RiskCoin stack, e.g. `make up` or `make test`.
-.PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs
+.PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs mf mf-validate \
+	alerts digest api test-dagster
 
 # Use the project's virtual environment when there is one
 PYTHON := $(if $(wildcard venv/bin/python),venv/bin/python,python3)
@@ -19,7 +20,7 @@ logs:
 test:
 	$(PYTHON) -m pytest -q
 
-# The database tests TRUNCATE live_prices and price_bars_1m, so they run against a
+# The database tests TRUNCATE the live price and risk tables, so they run against a
 # throwaway PostgreSQL container (the same setup as CI), never the real database.
 test-db:
 	-@docker rm -f riskcoin_test_db > /dev/null 2>&1
@@ -33,6 +34,13 @@ test-db:
 	TEST_DATABASE_URL=postgresql+psycopg2://riskcoin:riskcoin@localhost:55432/riskcoin_test \
 		$(PYTHON) -m pytest -q tests/test_db_upserts.py; \
 		status=$$?; docker stop riskcoin_test_db > /dev/null; exit $$status
+
+# Dagster is only installed in the Docker image, so its tests run there
+test-dagster:
+	docker build -q -t riskcoin-app .
+	docker run --rm riskcoin-app dagster definitions validate -m orchestration.definitions
+	docker run --rm riskcoin-app sh -c \
+		"pip install -q --root-user-action=ignore -r requirements-dev.txt && pytest -q tests/test_orchestration.py"
 
 lint:
 	$(PYTHON) -m ruff check .
@@ -49,6 +57,17 @@ catalog:
 # Any Dagster job, e.g. make job JOB=hourly_dbt
 job:
 	$(DAGSTER_JOB) $(JOB)
+
+# Risk emails, one run each. They are only printed until SMTP is set up in .env.
+alerts:
+	$(PYTHON) -m src.jobs.risk_alerts
+
+digest:
+	$(PYTHON) -m src.jobs.daily_digest
+
+# Runs the API on your Mac with reload; stop the Docker one first (docker compose stop api)
+api:
+	$(PYTHON) -m uvicorn app.api:app --port 8010 --reload
 
 # Uses the user and database the postgres container was created with (.env)
 psql:
@@ -76,3 +95,14 @@ dbt:
 dbt-docs:
 	$(DBT) docs generate --profiles-dir .
 	$(DBT) docs serve --profiles-dir . --port 8080
+
+# The MetricFlow semantic layer (transform/models/semantic). mf reads the manifest that dbt writes.
+MF := cd transform && ../.venv-dbt/bin/dotenv -f ../.env run -- ../.venv-dbt/bin/mf
+
+mf-validate:
+	$(DBT) parse --profiles-dir .
+	$(MF) validate-configs
+
+# Any metric query, e.g. make mf ARGS="--metrics avg_risk_score --group-by coin__market_cap_tier"
+mf:
+	$(MF) query $(ARGS)

@@ -83,3 +83,30 @@ exposures:
       - ref('fct_coin_daily')
       - ref('mart_risk_by_tier')
       - ref('mart_pipeline_daily')
+      - ref('mart_trader_watchlist')
+
+  - name: riskcoin_api
+    label: RiskCoin API
+    type: application
+    url: http://localhost:8010/docs
+    owner:
+      name: Anh
+    depends_on:
+      - ref('mart_trader_watchlist')
+      - ref('fct_coin_risk_hourly')
+
+  - name: risk_email_alerts
+    label: Risk alert and digest emails
+    type: application
+    owner:
+      name: Anh
+    depends_on:
+      - ref('mart_trader_watchlist')
+
+  - name: powerbi_watchlist
+    label: Power BI watchlist report
+    type: dashboard
+    owner:
+      name: Anh
+    depends_on:
+      - ref('mart_trader_watchlist')

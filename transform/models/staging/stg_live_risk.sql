@@ -7,5 +7,6 @@ select
     max_drawdown_24h,
     risk_score,
     risk_level,
+    main_driver,
     computed_at
 from {{ source('riskcoin', 'live_risk') }}

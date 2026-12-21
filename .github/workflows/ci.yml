@@ -46,6 +46,47 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: pytest -q tests/test_db_upserts.py
 
+  dbt:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: riskcoin
+          POSTGRES_PASSWORD: riskcoin
+          POSTGRES_DB: riskcoin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U riskcoin -d riskcoin_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway credentials that only exist inside this CI run
+      POSTGRESQL_USER: riskcoin
+      POSTGRESQL_PASSWORD: riskcoin
+      POSTGRESQL_DB: riskcoin_test
+      DBT_HOST: localhost
+      DBT_PORT: "5432"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: >
+          python -c "from src.database.schema import create_tables; from sqlalchemy import create_engine;
+          create_tables(create_engine('postgresql+psycopg2://riskcoin:riskcoin@localhost:5432/riskcoin_test'))"
+      # dbt gets its own virtualenv, like .venv-dbt: its protobuf pin differs from the app's
+      - run: python -m venv .venv-dbt && .venv-dbt/bin/pip install -r requirements-dbt.txt
+      - run: ../.venv-dbt/bin/dbt build --profiles-dir .
+        working-directory: transform
+      # mf finds profiles.yml in the working directory; it has no --profiles-dir option
+      - run: ../.venv-dbt/bin/mf validate-configs
+        working-directory: transform
+
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -54,6 +95,10 @@ jobs:
       - run: docker compose config --quiet
       - run: docker build -t riskcoin-app .
       - run: docker run --rm riskcoin-app dagster definitions validate -m orchestration.definitions
+      # Dagster is only installed in this image, so the unit job skips these tests
+      - run: >
+          docker run --rm riskcoin-app
+          sh -c "pip install -q -r requirements-dev.txt && pytest -q tests/test_orchestration.py"
       - run: >
           docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/etc/prometheus:ro"
           prom/prometheus:v3.15.1 check config /etc/prometheus/prometheus.yml

@@ -12,6 +12,8 @@ from src.risk.live_features import MIN_BARS, compute_features, score_risk
 
 PIPELINE_NAME = "live_risk"
 BAR_RETENTION_DAYS = 8
+# About 860k rows at 100 coins every 5 minutes; dbt keeps the hourly rollup forever
+HISTORY_RETENTION_DAYS = 30
 
 READ_BARS = text(
     """
@@ -27,11 +29,11 @@ UPSERT_RISK = text(
     """
     INSERT INTO live_risk (
         base_asset, coin_id, name, price, return_24h, vol_1h, vol_24h,
-        max_drawdown_24h, bars_24h, risk_score, risk_level, computed_at
+        max_drawdown_24h, bars_24h, risk_score, risk_level, main_driver, computed_at
     )
     VALUES (
         :base_asset, :coin_id, :name, :price, :return_24h, :vol_1h, :vol_24h,
-        :max_drawdown_24h, :bars_24h, :risk_score, :risk_level, :computed_at
+        :max_drawdown_24h, :bars_24h, :risk_score, :risk_level, :main_driver, :computed_at
     )
     ON CONFLICT (base_asset) DO UPDATE SET
         coin_id = EXCLUDED.coin_id,
@@ -44,7 +46,22 @@ UPSERT_RISK = text(
         bars_24h = EXCLUDED.bars_24h,
         risk_score = EXCLUDED.risk_score,
         risk_level = EXCLUDED.risk_level,
+        main_driver = EXCLUDED.main_driver,
         computed_at = EXCLUDED.computed_at
+    """
+)
+
+INSERT_HISTORY = text(
+    """
+    INSERT INTO live_risk_history (
+        base_asset, coin_id, name, price, return_24h, vol_1h, vol_24h,
+        max_drawdown_24h, bars_24h, risk_score, risk_level, main_driver, computed_at
+    )
+    VALUES (
+        :base_asset, :coin_id, :name, :price, :return_24h, :vol_1h, :vol_24h,
+        :max_drawdown_24h, :bars_24h, :risk_score, :risk_level, :main_driver, :computed_at
+    )
+    ON CONFLICT (base_asset, computed_at) DO NOTHING
     """
 )
 
@@ -52,6 +69,10 @@ DELETE_STALE_RISK = text("DELETE FROM live_risk WHERE computed_at < :computed_at
 
 DELETE_OLD_BARS = text(
     "DELETE FROM price_bars_1m WHERE bar_start < CURRENT_TIMESTAMP - make_interval(days => :days)"
+)
+
+DELETE_OLD_HISTORY = text(
+    "DELETE FROM live_risk_history WHERE computed_at < CURRENT_TIMESTAMP - make_interval(days => :days)"
 )
 
 # The consumer writes one audit row per flush (one per poll, about 150 a day); keep 14 days
@@ -72,10 +93,10 @@ def to_db_value(value):
     return value
 
 
-def run_once(engine, min_bars=MIN_BARS):
+def run_once(engine, min_bars=MIN_BARS, computed_at=None):
     close_abandoned_audits(engine, pipeline_name=PIPELINE_NAME)
     audit_id = start_audit(engine, coin_id=None, pipeline_name=PIPELINE_NAME)
-    computed_at = datetime.now(timezone.utc)
+    computed_at = computed_at or datetime.now(timezone.utc)
 
     try:
         with engine.connect() as connection:
@@ -98,13 +119,16 @@ def run_once(engine, min_bars=MIN_BARS):
         with engine.begin() as connection:
             if rows:
                 connection.execute(UPSERT_RISK, rows)
+                connection.execute(INSERT_HISTORY, rows)
             connection.execute(DELETE_STALE_RISK, {"computed_at": computed_at})
             deleted_bars = connection.execute(DELETE_OLD_BARS, {"days": BAR_RETENTION_DAYS}).rowcount
+            connection.execute(DELETE_OLD_HISTORY, {"days": HISTORY_RETENTION_DAYS})
+            history_rows = connection.execute(text("SELECT COUNT(*) FROM live_risk_history")).scalar_one()
             connection.execute(DELETE_OLD_STREAM_AUDIT)
 
         finish_audit(engine, audit_id, "SUCCESS", rows_extracted=len(bars), rows_loaded=len(rows))
         print(f"Live risk computed for {len(rows)} coins from {len(bars)} bars "
-              f"(removed {deleted_bars} old bars).")
+              f"(removed {deleted_bars} old bars). History: {history_rows} rows.")
 
     except Exception as exc:
         finish_audit(engine, audit_id, "FAILED", error_message=str(exc)[:2000])

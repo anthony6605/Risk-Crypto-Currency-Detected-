@@ -1,0 +1,142 @@
+version: 2
+
+# MetricFlow semantic layer: each business metric is defined once here, so the dashboard,
+# the API, Power BI and any AI assistant use the same definitions.
+
+semantic_models:
+  - name: coin
+    description: One row per coin, with its market-cap tier.
+    model: ref('dim_coin')
+    entities:
+      - name: coin
+        type: primary
+        expr: base_asset
+    dimensions:
+      - name: coin_name
+        type: categorical
+      - name: market_cap_tier
+        type: categorical
+
+  - name: coin_risk_hourly
+    description: Hourly live risk score per coin.
+    model: ref('fct_coin_risk_hourly')
+    defaults:
+      agg_time_dimension: risk_hour
+    primary_entity: coin_hour
+    entities:
+      - name: coin
+        type: foreign
+        expr: base_asset
+    dimensions:
+      - name: risk_hour
+        type: time
+        expr: hour_start
+        type_params:
+          time_granularity: hour
+      - name: risk_level
+        type: categorical
+      - name: main_driver
+        type: categorical
+    measures:
+      - name: risk_score_avg
+        agg: average
+        expr: risk_score
+      - name: risk_score_max
+        agg: max
+        expr: risk_score
+      - name: vol_24h_avg
+        agg: average
+        expr: vol_24h
+      - name: max_drawdown_24h_avg
+        agg: average
+        expr: max_drawdown_24h
+      - name: coins_scored
+        agg: count_distinct
+        expr: base_asset
+      - name: high_risk_coins
+        agg: count_distinct
+        expr: "case when risk_level in ('HIGH', 'EXTREME') then base_asset end"
+
+  - name: coin_daily
+    description: Daily price, return and realized volatility per coin.
+    model: ref('fct_coin_daily')
+    defaults:
+      agg_time_dimension: price_date
+    primary_entity: coin_day
+    entities:
+      - name: coin
+        type: foreign
+        expr: base_asset
+    dimensions:
+      - name: price_date
+        type: time
+        type_params:
+          time_granularity: day
+    measures:
+      - name: realized_vol_avg
+        agg: average
+        expr: realized_vol_annualized
+      - name: daily_return_avg
+        agg: average
+        expr: daily_return
+
+metrics:
+  - name: avg_risk_score
+    label: Average risk score
+    description: Average 0-100 risk score across coins.
+    type: simple
+    type_params:
+      measure: risk_score_avg
+  - name: max_risk_score
+    label: Highest risk score
+    type: simple
+    type_params:
+      measure: risk_score_max
+  - name: coins_scored
+    label: Coins scored
+    type: simple
+    type_params:
+      measure: coins_scored
+  - name: high_risk_coins
+    label: High-risk coins
+    description: Coins at HIGH or EXTREME risk.
+    type: simple
+    type_params:
+      measure: high_risk_coins
+  - name: high_risk_share
+    label: Share of coins at high risk
+    type: ratio
+    type_params:
+      numerator: high_risk_coins
+      denominator: coins_scored
+  - name: avg_vol_24h
+    label: Average 24h volatility (annualized)
+    type: simple
+    type_params:
+      measure: vol_24h_avg
+  - name: avg_max_drawdown_24h
+    label: Average 24h max drawdown
+    type: simple
+    type_params:
+      measure: max_drawdown_24h_avg
+  - name: avg_risk_score_change_24h
+    label: Change in average risk score vs 24h ago
+    type: derived
+    type_params:
+      expr: current - day_ago
+      metrics:
+        - name: avg_risk_score
+          alias: current
+        - name: avg_risk_score
+          alias: day_ago
+          offset_window: 1 day
+  - name: avg_realized_vol
+    label: Average realized volatility (daily, annualized)
+    type: simple
+    type_params:
+      measure: realized_vol_avg
+  - name: avg_daily_return
+    label: Average daily return
+    type: simple
+    type_params:
+      measure: daily_return_avg
