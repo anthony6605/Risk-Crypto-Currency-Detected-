@@ -12,7 +12,8 @@ with bars as (
 
     {% if is_incremental() %}
     -- Rebuild the latest hour already in the table (it may have been partial) and everything after it
-    where bar_start >= (select max(hour_start) from {{ this }})
+    -- (everything, if the first build ran before any prices arrived and left the table empty)
+    where bar_start >= (select coalesce(max(hour_start), '-infinity') from {{ this }})
     {% endif %}
 
 )
