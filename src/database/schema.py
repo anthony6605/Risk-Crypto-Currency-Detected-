@@ -185,6 +185,37 @@ def create_tables(engine):
         """
     )
 
+    # Migration: the risk component that adds the most to each score
+    add_main_driver = text(
+        "ALTER TABLE live_risk ADD COLUMN IF NOT EXISTS main_driver VARCHAR(20);"
+    )
+
+    # Every live risk score (30 days kept), because live_risk only holds the newest one
+    create_live_risk_history = text(
+        """
+        CREATE TABLE IF NOT EXISTS live_risk_history (
+            base_asset        VARCHAR(30) NOT NULL,
+            coin_id           VARCHAR(100),
+            name              VARCHAR(200),
+            price             DOUBLE PRECISION,
+            return_24h        DOUBLE PRECISION,
+            vol_1h            DOUBLE PRECISION,
+            vol_24h           DOUBLE PRECISION,
+            max_drawdown_24h  DOUBLE PRECISION,
+            bars_24h          INTEGER,
+            risk_score        DOUBLE PRECISION,
+            risk_level        VARCHAR(20),
+            main_driver       VARCHAR(20),
+            computed_at       TIMESTAMPTZ NOT NULL,
+            PRIMARY KEY (base_asset, computed_at)
+        );
+        """
+    )
+
+    create_live_risk_history_index = text(
+        "CREATE INDEX IF NOT EXISTS idx_live_risk_history_computed_at ON live_risk_history (computed_at);"
+    )
+
     with engine.begin() as connection:
 
         # Several programs call create_tables when they start (the batch, the
@@ -223,4 +254,13 @@ def create_tables(engine):
         )
         connection.execute(
             create_live_risk
+        )
+        connection.execute(
+            add_main_driver
+        )
+        connection.execute(
+            create_live_risk_history
+        )
+        connection.execute(
+            create_live_risk_history_index
         )

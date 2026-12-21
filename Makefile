@@ -19,7 +19,7 @@ logs:
 test:
 	$(PYTHON) -m pytest -q
 
-# The database tests TRUNCATE live_prices and price_bars_1m, so they run against a
+# The database tests TRUNCATE the live price and risk tables, so they run against a
 # throwaway PostgreSQL container (the same setup as CI), never the real database.
 test-db:
 	-@docker rm -f riskcoin_test_db > /dev/null 2>&1

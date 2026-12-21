@@ -33,6 +33,7 @@ stream_tables = [
     for table, writer in [
         ("price_bars_1m", "Kafka consumer"),
         ("live_risk", "live risk job"),
+        ("live_risk_history", "live risk job"),
         ("pipeline_audit", "pipeline services"),
     ]
 ]
