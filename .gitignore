@@ -37,7 +37,7 @@ transform/.user.yml
 # Dagster run history when it runs outside Docker
 .dagster_home/
 
-# Terraform (Step 51): provider downloads, state (what exists in AWS) and your settings
+# Terraform: provider downloads, state (what exists in AWS) and your settings
 infra/.terraform/
 infra/terraform.tfstate*
 infra/.terraform.tfstate.lock.info

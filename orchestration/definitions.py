@@ -1,5 +1,3 @@
-import subprocess
-import sys
 from pathlib import Path
 
 import dagster as dg
@@ -65,17 +63,16 @@ def coin_catalog(context: dg.AssetExecutionContext):
     group_name="ingestion",
     retry_policy=RETRY,
     kinds={"python"},
-    description="CoinGecko history for the top coins (main.py, watermark-based).",
+    description="CoinGecko history for the top coins (src/jobs/load_history.py, watermark-based).",
 )
 def coingecko_history(context: dg.AssetExecutionContext):
-    result = subprocess.run(
-        [sys.executable, "main.py"], cwd=PROJECT_ROOT, capture_output=True, text=True
-    )
-    context.log.info(result.stdout[-5000:])
-    if result.returncode != 0:
+    from src.jobs.load_history import run_once
+
+    failed = run_once()  # tries every coin before reporting the ones that failed
+    if failed:
         raise dg.Failure(
-            description="main.py exited with an error",
-            metadata={"stderr": dg.MetadataValue.text(result.stderr[-5000:])},
+            description=f"{len(failed)} coin(s) failed; the others were loaded (see pipeline_audit)",
+            metadata={"failed_coins": ", ".join(failed)},
         )
 
 
@@ -86,11 +83,11 @@ def coingecko_history(context: dg.AssetExecutionContext):
     description="Fills holes in price_bars_1m with CoinGecko history (after sleep or for new coins).",
 )
 def bar_gaps_filled(context: dg.AssetExecutionContext):
+    from src.config.stream import load_config
     from src.database.connection import get_engine
     from src.database.schema import create_tables
     from src.ingestion.coingecko import CoinGeckoClient
     from src.jobs.fill_bar_gaps import run_once
-    from src.streaming.producer import load_config
 
     engine = get_engine()
     create_tables(engine)

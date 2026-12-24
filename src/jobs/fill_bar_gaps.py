@@ -4,7 +4,7 @@ The stream only knows prices from while it was running. When the laptop slept, o
 is new, this job adds the missing past, so the same risk score works on both.
 
 - Last 24 hours: one API call per coin with a gap (CoinGecko returns 5-minute prices).
-- 1 to 6 days ago: the hourly Silver history main.py already saved, no call per coin.
+- 1 to 6 days ago: the hourly Silver history load_history.py already saved, no call per coin.
 
 A bar that exists is never changed, so the job is safe to run again. Only time before a
 coin's newest bar is filled: if the stream is down now, the data must still look old, or
@@ -18,15 +18,16 @@ import pandas as pd
 import requests
 from sqlalchemy import text
 
-from config.configs import HISTORY_SILVER_DIR
 from src.config.coins import load_coin_config
+from src.config.settings import HISTORY_SILVER_DIR
+from src.config.stream import load_config
 from src.database.connection import get_engine
 from src.database.control import close_abandoned_audits, finish_audit, start_audit
 from src.database.schema import create_tables
+from src.history.gaps import find_gaps, points_in_gaps
 from src.ingestion.coingecko import CoinGeckoClient
-from src.pipeline.gaps import find_gaps, points_in_gaps
 from src.streaming.bars import build_bars
-from src.streaming.producer import MarketFilter, load_config
+from src.streaming.producer import MarketFilter
 
 PIPELINE_NAME = "bar_backfill"
 REQUEST_DELAY_SECONDS = 2.5

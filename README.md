@@ -52,7 +52,7 @@ flowchart LR
     end
 
     subgraph Batch
-        CG[CoinGecko REST] --> M[main.py<br/>watermarks + audit]
+        CG[CoinGecko REST] --> M[load_history.py<br/>watermarks + audit]
         M --> B2[Bronze / Silver<br/>hourly history]
         CG --> CAT[refresh_coin_catalog.py<br/>daily] --> CC[(coin_catalog)]
     end
@@ -256,6 +256,7 @@ config/
   alerts.yaml               alert level, cooldown and digest size
 schemas/price_event.avsc    Avro schema for price events
 src/
+  config/                   reads the YAML files and .env
   ingestion/coingecko.py    CoinGecko API client
   streaming/
     producer.py             CoinGecko -> Kafka (JSON + Avro)
@@ -269,19 +270,18 @@ src/
   alerts/                   alert rules, email text and SMTP sender
   jobs/
     compute_live_risk.py    every 5 minutes
+    load_history.py         daily, CoinGecko hourly history into Silver
     fill_bar_gaps.py        every 3 hours, repairs the bars from history
     refresh_coin_catalog.py daily
     risk_alerts.py          every 15 minutes
     daily_digest.py         daily
-  pipeline/incremental.py   watermark windows for batch history
-  transformation/, quality/ cleaning and checks for the batch history
+  history/                  past prices: watermark windows, cleaning, checks, Silver files, gap finding
   database/                 schema, control tables (watermarks, audit)
 app/
   dashboard.py              Streamlit dashboard
   api.py, api_queries.py    read-only FastAPI service
 transform/                  dbt models, tests and the MetricFlow semantic layer
 orchestration/              Dagster assets, jobs and schedules
-main.py                     batch history pipeline
 scripts/                    operational tools (below)
 tests/                      unit + PostgreSQL integration tests
 ```

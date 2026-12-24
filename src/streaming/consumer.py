@@ -6,12 +6,12 @@ import uuid
 from pathlib import Path
 
 import pandas as pd
-import yaml
 from confluent_kafka import Consumer, KafkaError, KafkaException, Producer
 from confluent_kafka.schema_registry.error import SchemaRegistryError
 from confluent_kafka.serialization import SerializationError
 from sqlalchemy import text
 
+from src.config.stream import load_config
 from src.database.connection import get_engine
 from src.database.control import finish_audit, start_audit
 from src.database.schema import create_tables
@@ -20,7 +20,6 @@ from src.streaming.bars import build_bars
 from src.streaming.validation import validate_event
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = PROJECT_ROOT / "config" / "stream.yaml"
 BRONZE_ROOT = PROJECT_ROOT / "data" / "bronze" / "stream" / "prices"
 
 PIPELINE_NAME = "price_stream"
@@ -77,17 +76,6 @@ UPSERT_BARS = text(
         last_event_time  = GREATEST(price_bars_1m.last_event_time, EXCLUDED.last_event_time)
     """
 )
-
-
-def load_config(path=CONFIG_PATH):
-    with open(path) as f:
-        config = yaml.safe_load(f)
-
-    # Inside Docker this points at the Kafka container; on your Mac it isn't set
-    config["kafka"]["bootstrap_servers"] = os.getenv(
-        "KAFKA_BOOTSTRAP_SERVERS", config["kafka"]["bootstrap_servers"]
-    )
-    return config
 
 
 def events_to_frame(events):
@@ -165,7 +153,7 @@ def upsert_bars(engine, bars):
 class StreamConsumer:
     def __init__(self, config, engine):
         self.engine = engine
-        # Step 49: EVENT_FORMAT=avro switches to the Avro topic (rollback: unset it)
+        # EVENT_FORMAT=avro switches to the Avro topic (rollback: unset it)
         self.event_format = os.getenv("EVENT_FORMAT", "json")
         self.avro_codec = None
         if self.event_format == "avro":

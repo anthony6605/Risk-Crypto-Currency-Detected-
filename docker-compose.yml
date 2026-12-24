@@ -125,7 +125,7 @@ services:
         echo "Topics ready"
     restart: "no"
 
-  # Step 49: stores Avro schema versions (in Kafka's _schemas topic) and checks
+  # Stores Avro schema versions (in Kafka's _schemas topic) and checks
   # every new version for compatibility. HTTP API: http://localhost:8081
   schema-registry:
     image: confluentinc/cp-schema-registry:7.9.10
@@ -187,7 +187,7 @@ services:
     <<: *app
     command: python -m src.jobs.compute_live_risk --every 300
 
-  # Step 47: S3-compatible object storage for the Iceberg lakehouse.
+  # S3-compatible object storage for the Iceberg lakehouse.
   # S3 API on port 9000; web console at http://localhost:9001/rustfs/console/
   lake:
     image: rustfs/rustfs:1.0.4
@@ -221,8 +221,8 @@ services:
         aws --endpoint-url http://lake:9000 s3 ls
     restart: "no"
 
-  # Step 46: Dagster runs the batch work on schedules, with retries and run history:
-  # the coin catalog, the CoinGecko history (main.py), dbt and a stream freshness check.
+  # Dagster runs the batch work on schedules, with retries and run history:
+  # the coin catalog, the CoinGecko history (src/jobs/load_history.py), dbt and a stream freshness check.
   # UI: http://localhost:3000. Schedules start switched off; turn them on once in the UI.
   dagster:
     <<: *app
@@ -240,7 +240,7 @@ services:
       - ./data:/app/data
       - dagster_home:/opt/dagster/home
 
-  # Step 50: Prometheus scrapes the producer (:8000) and consumer (:8001) metrics and
+  # Prometheus scrapes the producer (:8000) and consumer (:8001) metrics and
   # evaluates the alert rules in monitoring/prometheus. http://localhost:9090
   prometheus:
     image: prom/prometheus:v3.15.1
@@ -279,7 +279,7 @@ services:
       - grafana_data:/var/lib/grafana
     restart: unless-stopped
 
-  # Step 43: Streamlit dashboard at http://localhost:8501
+  # Streamlit dashboard at http://localhost:8501
   dashboard:
     <<: *app
     command: >
@@ -302,11 +302,11 @@ services:
   # Only runs when asked: docker compose run --rm batch
   batch:
     <<: *app
-    command: python main.py
+    command: python -m src.jobs.load_history
     restart: "no"
     profiles: ["batch"]
 
-  # Step 48: Spark Structured Streaming shadow job (bars -> price_bars_1m_spark).
+  # Spark Structured Streaming shadow job (bars -> price_bars_1m_spark).
   # Spark UI while it runs: http://localhost:4040
   spark-bars:
     build:

@@ -5,37 +5,21 @@ one request returns every tracked coin, and each coin becomes one event in Kafka
 """
 
 import json
-import os
 import signal
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import requests
-import yaml
 from confluent_kafka import Producer
 
 from src.config.coins import load_coin_config
+from src.config.stream import load_config
 from src.ingestion.coingecko import CoinGeckoClient
 from src.monitoring import metrics
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = PROJECT_ROOT / "config" / "stream.yaml"
 
 SOURCE = "coingecko"
 QUOTE_ASSET = "USD"
 REQUIRED_FIELDS = ("id", "symbol", "current_price", "high_24h", "low_24h", "last_updated")
-
-
-def load_config(path=CONFIG_PATH):
-    with open(path) as f:
-        config = yaml.safe_load(f)
-
-    
-    config["kafka"]["bootstrap_servers"] = os.getenv(
-        "KAFKA_BOOTSTRAP_SERVERS", config["kafka"]["bootstrap_servers"]
-    )
-    return config
 
 
 def iso_to_ms(value):
