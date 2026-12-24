@@ -70,9 +70,12 @@ def coingecko_history(context: dg.AssetExecutionContext):
 
     failed = run_once()  # tries every coin before reporting the ones that failed
     if failed:
+        # No retry: it would reload all 100 coins for a few. The next daily run picks the failed ones up.
+        # Errors that stop the whole run (database down) are not caught here, so they still retry.
         raise dg.Failure(
             description=f"{len(failed)} coin(s) failed; the others were loaded (see pipeline_audit)",
             metadata={"failed_coins": ", ".join(failed)},
+            allow_retries=False,
         )
 
 
