@@ -24,3 +24,12 @@ One entry per change in the rebuild: the problem, what we chose, and what we gav
   answer every time, because the check no longer reads the clock.
 - **Gave up:** an event's age is now judged by the producer's clock. If that clock is wrong, events are judged
   wrongly, and the consumer no longer notices.
+
+## 3. One risk formula
+
+- **Problem:** the batch (`main.py`) and the stream each scored risk with their own formula, so the same coin
+  could be HIGH in one dashboard tab and LOW in another.
+- **Chose:** keep only the stream's score (`src/risk/live_features.py`). The batch now only loads hourly history
+  into Silver, which `fill_bar_gaps.py` uses. The Gold files, `current_risk` and the "Batch history" tab are gone.
+- **Gave up:** the batch score's 7-day drawdown and trading volume; the live score uses neither. The old table is
+  left in the database. To remove it after Phase 7: `DROP TABLE IF EXISTS current_risk;`

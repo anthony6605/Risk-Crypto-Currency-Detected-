@@ -53,7 +53,7 @@ flowchart LR
 
     subgraph Batch
         CG[CoinGecko REST] --> M[main.py<br/>watermarks + audit]
-        M --> B2[Bronze / Silver / Gold] --> CR[(current_risk)]
+        M --> B2[Bronze / Silver<br/>hourly history]
         CG --> CAT[refresh_coin_catalog.py<br/>daily] --> CC[(coin_catalog)]
     end
 
@@ -104,7 +104,7 @@ fill in the past from CoinGecko's history (about 5 minutes for 100 coins):
 make fill-gaps
 ```
 
-To load 30 days of hourly CoinGecko history for the top 100 coins (the Batch history tab):
+To load 30 days of hourly CoinGecko history for the top 100 coins (used to fill gaps older than a day):
 
 ```bash
 docker compose run --rm batch
@@ -224,7 +224,7 @@ market cap, resolving symbol collisions by market cap, with manual overrides in
 
 **Dashboard.** Streamlit, refreshed every 60 seconds: the trader watchlist, a ranked live risk table with filters, a 24 h price
 chart and risk features per coin, pipeline health (data freshness, rejected events, stream throughput,
-job runs) and the batch risk table.
+job runs).
 
 ## By the numbers
 
@@ -274,8 +274,8 @@ src/
     risk_alerts.py          every 15 minutes
     daily_digest.py         daily
   pipeline/incremental.py   watermark windows for batch history
-  transformation/, quality/ batch features, risk score and data checks
-  database/                 schema, loaders, control tables (watermarks, audit)
+  transformation/, quality/ cleaning and checks for the batch history
+  database/                 schema, control tables (watermarks, audit)
 app/
   dashboard.py              Streamlit dashboard
   api.py, api_queries.py    read-only FastAPI service
@@ -309,7 +309,6 @@ Operational tools in `scripts/`:
 | `risk_alert_state` | one row per coin, its level at the last alert run | risk alert job |
 | `risk_alert_log` | one row per alerted coin or digest | risk alert and digest jobs |
 | `coin_catalog` | one row per symbol | coin catalog job |
-| `current_risk` | one row per coin (CoinGecko history) | batch pipeline |
 | `pipeline_watermarks` | one row per pipeline and coin | batch pipeline |
 | `pipeline_audit` | one row per run, coin or stream flush | every job |
 | view `live_prices_enriched` | live prices joined to the catalog | |
@@ -366,6 +365,10 @@ an `offset_window` (`avg_risk_score_change_24h`) must be grouped by `metric_time
   table, so it can be checked against the existing bars before anything depends on it.
 - **Pure functions for business logic.** Bars, validation, risk features and the dashboard's health rules
   have no I/O, so they're unit tested in isolation; jobs only handle reading and writing.
+- **One risk formula.** Every risk score comes from the stream (`src/risk/live_features.py`). The batch used
+  to score coins too, with a different formula, so a coin could be HIGH in one tab and LOW in another. Now
+  the batch only loads history, which fills gaps in the stream. The trade-off: the batch score also used a
+  7-day drawdown and trading volume, and the live score has neither.
 - **Relative risk score.** Percentile ranks across coins need no hand-tuned thresholds and are easy to
   explain; the trade-off is that the score says "riskier than the rest of the market", not an absolute level.
 
