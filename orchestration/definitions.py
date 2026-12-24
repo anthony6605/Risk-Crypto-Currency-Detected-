@@ -80,6 +80,25 @@ def coingecko_history(context: dg.AssetExecutionContext):
 
 
 @dg.asset(
+    deps=[coingecko_history, dg.AssetKey(["riskcoin", "price_bars_1m"])],
+    group_name="ingestion",
+    kinds={"python", "postgres"},
+    description="Fills holes in price_bars_1m with CoinGecko history (after sleep or for new coins).",
+)
+def bar_gaps_filled(context: dg.AssetExecutionContext):
+    from src.database.connection import get_engine
+    from src.database.schema import create_tables
+    from src.ingestion.coingecko import CoinGeckoClient
+    from src.jobs.fill_bar_gaps import run_once
+    from src.streaming.producer import load_config
+
+    engine = get_engine()
+    create_tables(engine)
+    result = run_once(engine, CoinGeckoClient(), load_config()["backfill"]["max_calls_per_month"])
+    return dg.MaterializeResult(metadata=result)
+
+
+@dg.asset(
     key=["riskcoin", "iceberg_price_events"],
     deps=[dg.AssetKey(["riskcoin", "price_bars_1m"])],
     group_name="lakehouse",
@@ -159,6 +178,7 @@ catalog_job = dg.define_asset_job(
 )
 dbt_job = dg.define_asset_job("hourly_dbt", selection=dg.AssetSelection.assets(riskcoin_dbt))
 history_job = dg.define_asset_job("history_backfill", selection=dg.AssetSelection.assets(coingecko_history))
+gaps_job = dg.define_asset_job("fill_bar_gaps", selection=dg.AssetSelection.assets(bar_gaps_filled))
 lake_job = dg.define_asset_job("hourly_lake", selection=dg.AssetSelection.assets(iceberg_price_events))
 alerts_job = dg.define_asset_job("risk_alerts_job", selection=dg.AssetSelection.assets(risk_alerts))
 digest_job = dg.define_asset_job("daily_digest", selection=dg.AssetSelection.assets(risk_digest))
@@ -170,6 +190,8 @@ schedules = [
     # Once a day: each run makes about 100 CoinGecko calls (one per coin), and the free
     # plan's 10,000 calls a month are shared with the producer's polling
     dg.ScheduleDefinition(job=history_job, cron_schedule="5 4 * * *", execution_timezone="UTC"),
+    # At :50, so the filled bars are in place for the dbt run at :10. No gaps means no API calls.
+    dg.ScheduleDefinition(job=gaps_job, cron_schedule="50 */3 * * *", execution_timezone="UTC"),
     # At :20, so the previous hour's Bronze files have settled
     dg.ScheduleDefinition(job=lake_job, cron_schedule="20 * * * *", execution_timezone="UTC"),
     dg.ScheduleDefinition(job=alerts_job, cron_schedule="*/15 * * * *", execution_timezone="UTC"),
@@ -180,11 +202,11 @@ schedules = [
 
 defs = dg.Definitions(
     assets=[
-        *stream_tables, coin_catalog, coingecko_history, iceberg_price_events, riskcoin_dbt,
-        risk_alerts, risk_digest,
+        *stream_tables, coin_catalog, coingecko_history, bar_gaps_filled, iceberg_price_events,
+        riskcoin_dbt, risk_alerts, risk_digest,
     ],
     asset_checks=[price_bars_are_fresh],
-    jobs=[catalog_job, dbt_job, history_job, lake_job, alerts_job, digest_job, health_job],
+    jobs=[catalog_job, dbt_job, history_job, gaps_job, lake_job, alerts_job, digest_job, health_job],
     schedules=schedules,
     resources={"dbt": DbtCliResource(project_dir=dbt_project)},
 )

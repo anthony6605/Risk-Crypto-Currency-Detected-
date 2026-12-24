@@ -8,6 +8,11 @@
 # these prices only every minute or so, so polling much faster gains little.
 poll_interval_seconds: 600
 
+# fill_bar_gaps.py: one call per coin with a gap in the last 24 hours. Polling, the daily
+# batch and the catalog use about 7,500 of the 10,000 calls a month, so this stays below the rest.
+backfill:
+  max_calls_per_month: 2000
+
 kafka:
   bootstrap_servers: localhost:9092
   topic: crypto.prices.raw
