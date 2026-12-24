@@ -120,7 +120,7 @@ make fill-gaps
 To load 30 days of hourly CoinGecko history for the top 100 coins (used to fill gaps older than a day):
 
 ```bash
-make backfill               # docker compose run --rm batch, i.e. python -m src.jobs.load_history
+make backfill               # rebuilds and runs the batch service: python -m src.jobs.load_history
 ```
 
 **Trader watchlist.** The watchlist, the API and the digest read tables built by dbt. Build them once by hand,
