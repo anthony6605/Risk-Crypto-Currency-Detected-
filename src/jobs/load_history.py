@@ -1,19 +1,19 @@
 """Batch: load CoinGecko's hourly price history for the tracked coins into Silver.
 
 Per coin: watermark -> fetch -> Bronze -> check -> Silver -> move the watermark.
-fill_bar_gaps.py reads the Silver files to repair holes in the stream. Risk is scored only
+src/jobs/fill_bar_gaps.py reads the Silver files to repair holes in the stream. Risk is scored only
 from the stream (src/risk/live_features.py), not here.
 """
 
 import time
 
-from config.configs import (
+from src.config.coins import (
+    get_tracked_coins,
+)
+from src.config.settings import (
     COINGECKO_HISTORY_BRONZE_DIR,
     HISTORY_SILVER_DIR,
     create_directories,
-)
-from src.config.coins import (
-    get_tracked_coins,
 )
 from src.database.connection import (
     get_engine,
@@ -28,22 +28,22 @@ from src.database.control import (
 from src.database.schema import (
     create_tables,
 )
-from src.ingestion.coingecko import (
-    CoinGeckoClient,
-)
-from src.pipeline.incremental import (
-    compute_extraction_window,
-    keep_new_rows,
-)
-from src.quality.history_checks import (
+from src.history.checks import (
     validate_market_history,
 )
-from src.storage.local_storage import (
+from src.history.storage import (
     merge_into_silver,
     write_json,
 )
-from src.transformation.history import (
+from src.history.transform import (
     transform_market_history,
+)
+from src.history.windows import (
+    compute_extraction_window,
+    keep_new_rows,
+)
+from src.ingestion.coingecko import (
+    CoinGeckoClient,
 )
 
 # CoinGecko's free Demo plan allows about 30 requests per minute.
@@ -56,7 +56,8 @@ def get_silver_history_path(coin_id):
     return HISTORY_SILVER_DIR / coin_id / "history.parquet"
 
 
-def main():
+def run_once(client=None):
+    """Load new history for every tracked coin. Returns the coins that failed (after trying them all)."""
 
     create_directories()
 
@@ -82,7 +83,7 @@ def main():
 
     print("Starting CoinGecko ingestion...")
 
-    client = CoinGeckoClient()
+    client = client or CoinGeckoClient()
 
     # The coin list lives in config/coins.yaml
     coins = get_tracked_coins(
@@ -259,8 +260,6 @@ def main():
                 f"[{coin_id}] FAILED: {exc}"
             )
 
-    # Exit with an error code so a scheduler can tell
-    # that one or more coins failed
     if failed_coins:
 
         print(
@@ -268,11 +267,21 @@ def main():
             f"{', '.join(failed_coins)} (see pipeline_audit)."
         )
 
+    else:
+
+        print(
+            "\nCoinGecko pipeline completed successfully."
+        )
+
+    return failed_coins
+
+
+def main():
+    # Exit with an error code so a scheduler (cron) can tell
+    # that one or more coins failed
+    if run_once():
         raise SystemExit(1)
 
-    print(
-        "\nCoinGecko pipeline completed successfully."
-    )
 
 if __name__ == "__main__":
     main()

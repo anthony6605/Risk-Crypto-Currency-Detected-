@@ -9,7 +9,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Dagster and dbt for the dagster service (Step 46)
+# Dagster and dbt for the dagster service
 COPY requirements-orchestration.txt .
 RUN pip install --no-cache-dir -r requirements-orchestration.txt
 

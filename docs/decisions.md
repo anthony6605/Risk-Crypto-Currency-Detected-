@@ -33,3 +33,14 @@ One entry per change in the rebuild: the problem, what we chose, and what we gav
   into Silver, which `fill_bar_gaps.py` uses. The Gold files, `current_risk` and the "Batch history" tab are gone.
 - **Gave up:** the batch score's 7-day drawdown and trading volume; the live score uses neither. The old table is
   left in the database. To remove it after Phase 7: `DROP TABLE IF EXISTS current_risk;`
+
+## 4. Folders that match the pipeline
+
+- **Problem:** after Phase 3, `pipeline/`, `transformation/`, `quality/` and `storage/` held one or two files each,
+  all for past prices; settings lived in `config/` next to the YAML; `main.py` sat alone at the root; and the
+  producer and consumer each had their own copy of `load_config()`.
+- **Chose:** one `src/history/` folder for everything about past prices, `src/config/` for code that reads settings
+  (with one `load_config()`), and `src/jobs/load_history.py` beside the other jobs. Dagster calls the job directly
+  and fails the run only after every coin was tried. Code was moved, not changed.
+- **Gave up:** a quick `git blame` on moved files (use `git log --follow`), and anyone's habit of running
+  `python main.py`. The new command is `python -m src.jobs.load_history`.

@@ -49,7 +49,7 @@ def create_tables(engine):
         """
     )
 
-    # Migration (Step 40): safe to run every time
+    # Migration: safe to run every time
     add_rows_rejected = text(
         "ALTER TABLE pipeline_audit ADD COLUMN IF NOT EXISTS rows_rejected INTEGER DEFAULT 0;"
     )

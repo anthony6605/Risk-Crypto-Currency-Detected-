@@ -2,7 +2,7 @@ from datetime import timedelta
 
 import pandas as pd
 
-from src.pipeline.gaps import find_gaps, points_in_gaps
+from src.history.gaps import find_gaps, points_in_gaps
 
 HOUR = timedelta(hours=1)
 
