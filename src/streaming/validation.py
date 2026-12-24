@@ -1,7 +1,9 @@
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 SUPPORTED_SCHEMA_VERSIONS = {1}
+# Both are measured from ingested_at (when the producer fetched the price), not from now, so an
+# event that only waited in Kafka is accepted and every replay gives the same answer
 MAX_FUTURE_SKEW = timedelta(seconds=60)
 MAX_EVENT_AGE = timedelta(hours=1)
 PRICE_RANGE_TOLERANCE = 0.01  # 1%
@@ -22,10 +24,21 @@ REQUIRED_FIELDS = {
 }
 
 
-def validate_event(event, now=None):
-    """Return a list of problems. An empty list means the event is valid."""
-    now = now or datetime.now(timezone.utc)
+def parse_utc(event, field, errors):
+    """The field as a time zone-aware datetime, or None after adding the problem to errors."""
+    try:
+        value = datetime.fromisoformat(event[field])
+    except ValueError:
+        errors.append(f"{field}_unparseable")
+        return None
+    if value.tzinfo is None:
+        errors.append(f"{field}_not_utc")
+        return None
+    return value
 
+
+def validate_event(event):
+    """Return a list of problems. An empty list means the event is valid."""
     if not isinstance(event, dict):
         return ["not_an_object"]
 
@@ -56,15 +69,12 @@ def validate_event(event, now=None):
     elif price > 0 and not (low * (1 - PRICE_RANGE_TOLERANCE) <= price <= high * (1 + PRICE_RANGE_TOLERANCE)):
         errors.append("price_outside_24h_range")
 
-    try:
-        event_time = datetime.fromisoformat(event["event_time"])
-        if event_time.tzinfo is None:
-            errors.append("event_time_not_utc")
-        elif event_time > now + MAX_FUTURE_SKEW:
+    event_time = parse_utc(event, "event_time", errors)
+    ingested_at = parse_utc(event, "ingested_at", errors)
+    if event_time and ingested_at:
+        if event_time > ingested_at + MAX_FUTURE_SKEW:
             errors.append("event_time_in_future")
-        elif event_time < now - MAX_EVENT_AGE:
+        elif event_time < ingested_at - MAX_EVENT_AGE:
             errors.append("event_time_too_old")
-    except ValueError:
-        errors.append("event_time_unparseable")
 
     return errors
