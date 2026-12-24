@@ -1,0 +1,26 @@
+# Design decisions
+
+One entry per change in the rebuild: the problem, what we chose, and what we gave up.
+
+## 1. Batch fills the gaps in the stream
+
+- **Problem:** `price_bars_1m` only has prices from while the stream was running. A sleeping laptop leaves holes,
+  and a new coin waits about 10 hours for enough prices to be scored.
+- **Chose:** `src/jobs/fill_bar_gaps.py`, every 3 hours. It fills holes over 1 hour in the last 24 hours with
+  CoinGecko's 5-minute prices, and holes over 90 minutes 1 to 6 days ago with the hourly Silver history.
+  Its bars are marked `source = 'backfill'`.
+- **Rules:** an existing bar is never changed (`ON CONFLICT DO NOTHING`), only time before a coin's newest bar is
+  filled so a dead stream still looks dead, and API calls stop at 2,000 a month (`config/stream.yaml`).
+- **Gave up:** up to 2,000 more API calls a month, and the fact that every bar came from the stream. Filled hours
+  have fewer prices than streamed ones, and missed risk scores are not made up afterwards.
+
+## 2. Late events are no longer rejected
+
+- **Problem:** `validate_event()` compared `event_time` with the consumer's clock. After a consumer outage of
+  more than an hour, good events waiting in Kafka went to the dead-letter topic as `event_time_too_old`, so
+  replaying Kafka didn't work.
+- **Chose:** compare `event_time` with the event's own `ingested_at`, the time the producer fetched it. Stale
+  CoinGecko data is still rejected, an event that only waited in Kafka is accepted, and a replay gives the same
+  answer every time, because the check no longer reads the clock.
+- **Gave up:** an event's age is now judged by the producer's clock. If that clock is wrong, events are judged
+  wrongly, and the consumer no longer notices.
