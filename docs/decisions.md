@@ -44,3 +44,13 @@ One entry per change in the rebuild: the problem, what we chose, and what we gav
   and fails the run only after every coin was tried. Code was moved, not changed.
 - **Gave up:** a quick `git blame` on moved files (use `git log --follow`), and anyone's habit of running
   `python main.py`. The new command is `python -m src.jobs.load_history`.
+
+## 5. Core services and optional extras
+
+- **Problem:** `docker compose up` started 16 services, but the product only needs 11. Monitoring, the local
+  lakehouse and the Spark shadow job used memory and made the system look bigger than it is.
+- **Chose:** Compose profiles. `make up` starts the core; `make up-monitoring`, `make up-lake` and `make up-spark`
+  add `monitoring` (Prometheus, Grafana), `local-lake` (the S3 store for Iceberg) and `spark`; `make up-all` adds
+  all three; `make down` stops everything. The AWS server keeps monitoring on with `profiles: !reset []`.
+- **Gave up:** dashboards and metrics history aren't there unless you ask for them, and the Dagster job `hourly_lake`
+  fails if its schedule is on without the lakehouse. `!reset` needs Docker Compose 2.24.6 or newer.

@@ -11,6 +11,12 @@ services:
   spark-bars:
     profiles: ["spark"]
 
+  # Monitoring is optional on a laptop, but the server always runs it
+  prometheus:
+    profiles: !reset []
+  grafana:
+    profiles: !reset []
+
   dagster:
     environment:
       S3_ENDPOINT: ""   # empty = use real S3 with the instance's IAM role
