@@ -2,7 +2,10 @@
 
 [![CI](https://github.com/anthony6605/Risk-Crypto-Currency-Detected-/actions/workflows/ci.yml/badge.svg)](https://github.com/anthony6605/Risk-Crypto-Currency-Detected-/actions/workflows/ci.yml)
 
-Crypto risk monitoring for the top 100 coins: CoinGecko prices are polled every 10 minutes and sent through Kafka into PostgreSQL (micro-batch ingestion from a REST API), where each coin gets a volatility and drawdown based risk score every 5 minutes, shown on a Streamlit dashboard.
+Crypto risk monitoring for the top 100 coins: CoinGecko prices are polled every 10 minutes and sent through Kafka into PostgreSQL, where each coin gets a volatility and drawdown based risk score every 5 minutes, shown on a Streamlit dashboard.
+
+It is **micro-batch, not real-time**: CoinGecko is a REST API that has to be polled, so a new price arrives every
+10 minutes. One page on how it fits together: [docs/architecture.md](docs/architecture.md).
 
 ![Trader watchlist tab](docs/dashboard-trader-watchlist.png)
 
@@ -32,58 +35,68 @@ Risk scores rank coins against each other and are not financial advice.
 
 ## Architecture
 
+The core, which `make up` starts:
+
 ```mermaid
 flowchart LR
-    subgraph Streaming
-        API[CoinGecko<br/>coins/markets] --> P[producer.py<br/>poll every 10 min]
+    subgraph Stream[Stream, every 10 minutes]
+        CGM[CoinGecko<br/>coins/markets] --> P[producer.py]
+        P --> KA[(Kafka<br/>crypto.prices.avro)]
         P --> KJ[(Kafka<br/>crypto.prices.raw<br/>JSON)]
-        P --> KA[(Kafka<br/>crypto.prices.avro<br/>Avro)]
         SR[Schema Registry] -.-> KA
         KA --> C[consumer.py<br/>validate + de-duplicate]
         C -- invalid --> DLQ[(Kafka<br/>crypto.prices.dlq)]
-        C --> BR[Bronze Parquet<br/>date= / hour=]
+        C --> BR[Bronze Parquet<br/>data/bronze/stream]
         C --> LP[(live_prices)]
         C --> BARS[(price_bars_1m)]
-        BARS --> R[compute_live_risk.py<br/>every 5 min]
-        R --> LR[(live_risk)]
-        R --> LRH[(live_risk_history<br/>30 days)]
-        KJ --> S[spark_bars.py<br/>Spark shadow job]
-        S --> SB[(price_bars_1m_spark)]
     end
 
-    subgraph Batch
-        CG[CoinGecko REST] --> M[load_history.py<br/>watermarks + audit]
-        M --> B2[Bronze / Silver<br/>hourly history]
-        CG --> CAT[refresh_coin_catalog.py<br/>daily] --> CC[(coin_catalog)]
+    subgraph Batch[Batch, run by Dagster]
+        CGH[CoinGecko<br/>market_chart/range] --> H[load_history.py<br/>daily] --> SIL[Silver<br/>hourly history]
+        SIL --> FG[fill_bar_gaps.py<br/>every 3 hours]
+        CGH -- last 24 hours --> FG
+        CGC[CoinGecko<br/>top 1,000] --> CAT[refresh_coin_catalog.py<br/>daily] --> CC[(coin_catalog)]
     end
-
-    B2 -- hourly history --> FG[fill_bar_gaps.py<br/>every 3 hours]
-    CG -- 5-minute prices --> FG
     FG -- missing bars only --> BARS
 
+    BARS --> R[compute_live_risk.py<br/>every 5 minutes]
+    R --> LR[(live_risk)]
+    R --> LRH[(live_risk_history<br/>30 days)]
+
     subgraph Warehouse[dbt, hourly]
-        LRH --> FR[(fct_coin_risk_hourly)]
-        FR --> W[(mart_trader_watchlist)]
+        FR[(fct_coin_risk_hourly)] --> W[(mart_trader_watchlist)]
         FR --> SEM[Semantic layer<br/>MetricFlow]
     end
+    LRH --> FR
     LR --> W
     CC --> W
 
-    W --> D[Streamlit dashboard<br/>trader watchlist]
-    W --> REST[FastAPI]
-    FR --> REST
-    W --> PBI[Power BI]
-    W --> DIG[Daily digest email]
-    LR --> AL[Risk alert email<br/>every 15 min]
+    W --> D[Streamlit dashboard]
     LR --> D
     LP --> D
-    CC --> D
-    CR --> D
+    W --> REST[FastAPI]
+    FR --> REST
+    W --> DIG[Daily digest email]
+    LR --> AL[Risk alert email<br/>every 15 minutes]
 ```
 
-Everything runs in Docker Compose: PostgreSQL 18, Kafka 3.8 (KRaft, no ZooKeeper), Confluent Schema
-Registry, the producer, the consumer, the live risk job, a Spark Structured Streaming job, Dagster (which
-schedules dbt, the emails and the batch jobs), the API and the dashboard.
+Every risk score comes from one place, `src/risk/live_features.py`. The batch never scores risk: it only loads
+history, which fills holes in the stream.
+
+The core is 11 Docker Compose services: PostgreSQL 18, Kafka 3.8 (KRaft, no ZooKeeper), Confluent Schema
+Registry, `kafka-init` and `schema-init` (one-off setup), the producer, the consumer, the live risk job, Dagster
+(which schedules dbt, the emails and the batch jobs), the API and the dashboard.
+
+The extras are optional. Their code stays in the project, but they only start when asked for:
+
+| Extra | Services | Start with | What it adds |
+|---|---|---|---|
+| Monitoring | `prometheus`, `grafana` | `make up-monitoring` | Producer and consumer metrics, 6 alert rules, a Grafana stream dashboard |
+| Lakehouse | `lake`, `lake-init` | `make up-lake` | An S3-compatible store (RustFS). The Dagster job `hourly_lake` copies finished hours of Bronze into the Iceberg table `bronze.price_events` |
+| Spark | `spark-bars` | `make up-spark` | A Spark Structured Streaming shadow job that builds the same bars from the JSON topic into `price_bars_1m_spark` |
+
+`make up-all` starts every extra. On the AWS server (`docker-compose.aws.yml`), monitoring always runs and Amazon S3
+replaces the local lake.
 
 ## Quickstart
 
@@ -93,7 +106,7 @@ Requirements: Docker Desktop and a free [CoinGecko Demo API key](https://www.coi
 git clone https://github.com/anthony6605/Risk-Crypto-Currency-Detected-.git
 cd Risk-Crypto-Currency-Detected-
 cp .env.example .env        # add your CoinGecko key and a database password
-docker compose up -d --build
+make up                     # the core; make up-all adds monitoring, the lakehouse and Spark
 ```
 
 Open http://localhost:8501. The producer polls as soon as it starts, so prices appear within a minute.
@@ -107,7 +120,7 @@ make fill-gaps
 To load 30 days of hourly CoinGecko history for the top 100 coins (used to fill gaps older than a day):
 
 ```bash
-docker compose run --rm batch
+make backfill               # docker compose run --rm batch, i.e. python -m src.jobs.load_history
 ```
 
 **Trader watchlist.** The watchlist, the API and the digest read tables built by dbt. Build them once by hand,
@@ -123,7 +136,7 @@ Run the first `make dbt-build` after prices have arrived. The 24-hour and 7-day 
 that much score history.
 
 **Email alerts (optional).** Fill in the `SMTP_*` and `ALERT_EMAIL_*` values in `.env` (Gmail needs an app
-password), then run `docker compose up -d` again. Without them, emails are printed instead of sent. To run
+password), then run `make up` again. Without them, emails are printed instead of sent. To run
 each one once:
 
 ```bash
@@ -133,7 +146,7 @@ make digest          # the daily summary
 
 The alert level, the cooldown and the digest size are in `config/alerts.yaml`.
 
-Other useful commands (see `Makefile`): `make logs`, `make psql`, `make test`, `make down`.
+Other useful commands (see `Makefile`): `make logs`, `make psql`, `make test`, `make down` (stops the extras too).
 
 | Service | Address |
 |---------|---------|
@@ -143,7 +156,10 @@ Other useful commands (see `Makefile`): `make logs`, `make psql`, `make test`, `
 | Dagster | http://localhost:3000 |
 | Kafka | `localhost:9092` |
 | Schema Registry | http://localhost:8081 |
-| Spark UI | http://localhost:4040 |
+| Grafana (monitoring) | http://localhost:3001 |
+| Prometheus (monitoring) | http://localhost:9090 |
+| Lake console (lakehouse) | http://localhost:9001/rustfs/console/ |
+| Spark UI (spark) | http://localhost:4040 |
 
 Programs run on your Mac use `.env` as it is (`localhost:5433`); inside Docker, `docker-compose.yml`
 points them at `postgres:5432` and `kafka:29092` instead.
@@ -156,7 +172,7 @@ catalog about 120. Filling gaps is capped at 2,000, so together they are close t
 ## Features
 
 **Micro-batch ingestion through Kafka.** Every 10 minutes the producer makes one `/coins/markets` request
-for the top 100 coins by market cap, leaving out 45 pegged and wrapped assets (stablecoins, tokenized gold,
+for the top 100 coins by market cap, leaving out 35 pegged and wrapped assets (stablecoins, tokenized gold,
 wrapped and staked coins; see `config/coins.yaml`). It publishes one event per coin, keyed by symbol so
 each coin's events stay in order on one partition, to a JSON topic and an Avro topic. It skips coins that
 CoinGecko hasn't updated since the last poll, and when two coins share a symbol the bigger one wins.
@@ -168,12 +184,16 @@ after a compatibility check, and the producer can't register schemas itself (`au
 off). The consumer reads the Avro topic; switching back to JSON is one setting (`EVENT_FORMAT`).
 
 **Reliable processing.** The consumer commits Kafka offsets only after the Bronze Parquet and PostgreSQL
-writes succeed (at-least-once). All writes are idempotent: latest-price upserts ignore older events,
-1-minute OHLC bars merge with min/max/earliest/latest rules, and events de-duplicate on `event_id`.
+writes succeed (at-least-once), so after a crash some events are processed twice. The PostgreSQL writes are
+idempotent: latest-price upserts ignore older events, and 1-minute OHLC bars merge with min/max/earliest/latest
+rules. Bronze is not: a replayed batch writes a second Parquet file. Its duplicates are removed by `event_id`
+when Bronze is read (by the bar builder and the Iceberg loader).
 
 **Data quality.** Every event is validated: required fields and types, schema version, positive price,
-non-negative volume, price within its 24 h range (1% tolerance), and an event time in UTC that is neither
-in the future nor more than an hour old. Invalid messages, including Avro that can't be decoded, go to a
+non-negative volume, price within its 24 h range (1% tolerance), and UTC times. CoinGecko's price time may be
+at most an hour older, and 60 seconds newer, than the time the producer fetched it (`ingested_at`). The check
+doesn't use the consumer's clock, so an event that waited in Kafka during an outage is still accepted, and a
+replay gives the same answer. Invalid messages, including Avro that can't be decoded, go to a
 dead-letter topic with the reason and source offset in headers. Each flush writes an audit row with
 consumed, loaded and rejected counts.
 
@@ -202,7 +222,7 @@ documentation at http://localhost:8010/docs. It has no login, so keep it on a tr
 
 **Power BI.** [docs/powerbi.md](docs/powerbi.md) explains how to build a report on the same tables.
 
-**Spark shadow job.** Spark Structured Streaming builds the same 1-minute bars from the JSON topic into
+**Spark shadow job (extra).** Spark Structured Streaming builds the same 1-minute bars from the JSON topic into
 its own table, `price_bars_1m_spark`: a 2-minute watermark, de-duplication on `event_id` within the
 watermark, upserts from `foreachBatch`, and a checkpoint that survives restarts. Because both pipelines
 read the same events, their bars can be compared row by row.
@@ -218,6 +238,13 @@ Silver history for 1 to 6 days ago. It never changes an existing bar, marks its 
 and stops at a monthly call budget (`config/stream.yaml`). It only fills time before a coin's newest bar, so a
 stream that is down still looks down to the freshness checks. Missed risk scores are not made up afterwards.
 
+**Iceberg lakehouse (extra).** The Dagster job `hourly_lake` copies each finished hour of stream Bronze into
+the Iceberg table `bronze.price_events` on S3: the local RustFS store (`make up-lake`) or Amazon S3 on AWS.
+
+**Monitoring (extra).** The producer and consumer serve Prometheus metrics (polls, events, rejections, flush
+time). Prometheus evaluates 6 alert rules in `monitoring/prometheus/alerts.yml`, and Grafana shows a stream
+dashboard. The trader-facing pipeline health is on the Streamlit dashboard and doesn't need either.
+
 **Coin catalog.** A daily job reads the top 1,000 coins and maps each symbol to its CoinGecko id, name and
 market cap, resolving symbol collisions by market cap, with manual overrides in
 `config/symbol_overrides.yaml`.
@@ -230,21 +257,23 @@ job runs).
 
 | Metric | Value |
 |--------|-------|
-| Coins tracked | 100 (top 100 by market cap, minus 45 pegged and wrapped assets) |
+| Coins tracked | 100 (top 100 by market cap, minus 35 pegged and wrapped assets) |
 | Price events per day | up to 14,400 (100 coins × 144 polls) |
-| Average consumer flush time | 0.14 s for a 100-event poll |
-| Symbols in the coin catalog | 978 |
-| Coins with hourly history (batch) | 101 |
+| Average consumer flush time | 0.06 s (347 flushes, Dec 22 to 25, 2026) |
+| Symbols in the coin catalog | 997 (Dec 25, 2026) |
+| Coins with hourly history (batch) | 102 (Dec 25, 2026) |
 | CoinGecko calls per month | about 7,500 of the free plan's 10,000, plus up to 2,000 to fill gaps |
-| Automated tests | 105 (85 unit, 17 PostgreSQL integration, 3 Dagster) |
+| Automated tests | 111 (91 unit, 17 PostgreSQL integration, 3 Dagster) |
 | dbt | 13 models, 1 snapshot, 33 tests |
 | Semantic layer metrics | 10 |
+| Docker Compose services | 11 core, plus 5 optional extras |
 
 ## Tech stack
 
 Python 3.12 · Kafka 3.8 (KRaft) · Confluent Schema Registry · Avro · Spark 4.0 Structured Streaming ·
 PostgreSQL 18 · dbt · dbt MetricFlow · Dagster · FastAPI · SMTP email · SQLAlchemy · pandas · PyArrow / Parquet · confluent-kafka · Streamlit · Docker Compose ·
-pytest · Ruff · GitHub Actions
+pytest · Ruff · GitHub Actions. Extras: Apache Iceberg (PyIceberg) on RustFS or Amazon S3 · Prometheus · Grafana.
+The AWS server is described in Terraform (`infra/`).
 
 ## Project structure
 
@@ -275,15 +304,21 @@ src/
     refresh_coin_catalog.py daily
     risk_alerts.py          every 15 minutes
     daily_digest.py         daily
+    load_bronze_to_iceberg.py  hourly, Bronze into Iceberg (extra)
   history/                  past prices: watermark windows, cleaning, checks, Silver files, gap finding
   database/                 schema, control tables (watermarks, audit)
+  lakehouse/                Iceberg catalog and table (extra)
+  monitoring/metrics.py     Prometheus metrics for the producer and consumer
 app/
   dashboard.py              Streamlit dashboard
   api.py, api_queries.py    read-only FastAPI service
 transform/                  dbt models, tests and the MetricFlow semantic layer
 orchestration/              Dagster assets, jobs and schedules
+monitoring/                 Prometheus and Grafana settings (extra)
+infra/                      Terraform for the AWS server
+docs/                       architecture, design decisions, Power BI
 scripts/                    operational tools (below)
-tests/                      unit + PostgreSQL integration tests
+tests/                      unit, PostgreSQL integration and Dagster tests
 ```
 
 Operational tools in `scripts/`:
@@ -300,18 +335,20 @@ Operational tools in `scripts/`:
 | Table | Grain | Written by |
 |-------|-------|------------|
 | `live_prices` | one row per coin, latest price | consumer |
-| `price_bars_1m` | one row per coin per minute with an update (8 days kept) | consumer, `fill_bar_gaps.py` |
-| `price_bars_1m_spark` | the same bars, built by Spark | Spark job |
+| `price_bars_1m` | one row per coin per minute with an update (8 days kept); `source` is `stream` or `backfill` | consumer, `fill_bar_gaps.py` |
+| `price_bars_1m_spark` | the same bars, built by Spark | Spark job (extra) |
 | `live_risk` | one row per scored coin | live risk job |
 | `live_risk_history` | one row per scored coin per run (30 days kept) | live risk job |
 | `marts.fct_coin_risk_hourly` | one row per coin per hour (kept forever) | dbt |
 | `marts.mart_trader_watchlist` | one row per scored coin, with 24 h and 7 d changes | dbt |
+| `marts.fct_price_hourly`, `fct_coin_daily`, `dim_coin` | hourly and daily prices per coin; one row per coin with its tier | dbt |
 | `risk_alert_state` | one row per coin, its level at the last alert run | risk alert job |
 | `risk_alert_log` | one row per alerted coin or digest | risk alert and digest jobs |
 | `coin_catalog` | one row per symbol | coin catalog job |
-| `pipeline_watermarks` | one row per pipeline and coin | batch pipeline |
+| `pipeline_watermarks` | one row per pipeline and coin | `load_history.py`, Iceberg loader |
 | `pipeline_audit` | one row per run, coin or stream flush | every job |
 | view `live_prices_enriched` | live prices joined to the catalog | |
+| Iceberg `bronze.price_events` | one row per price event | Iceberg loader (extra) |
 
 ## Metrics (semantic layer)
 
@@ -352,10 +389,16 @@ an `offset_window` (`avg_risk_score_change_24h`) must be grouped by `metric_time
 - **Micro-batches, not real-time.** Each poll produces one event per coin, so the 1-minute bars are
   sparse. The risk features put prices on a 1-minute grid first; otherwise a 10-minute move would count
   as a 1-minute move and every coin would look far more volatile than it is.
-- **Kafka between source and sink.** Decouples ingestion from processing: the producer keeps collecting if
-  the consumer or database is down, and the 24 h retention allows replay.
-- **At-least-once plus idempotent writes instead of exactly-once.** Simpler than Kafka transactions and
-  gives the same end state for this data. Proven by integration tests that replay batches.
+- **Kafka, though this volume doesn't need it.** Up to 14,400 events a day is one 100-row insert every 10
+  minutes; the producer could write straight to PostgreSQL. Kafka is here for what it adds: ingestion is
+  separate from storage (the producer keeps collecting while the consumer or database is down), 24 hours of
+  retention allows replay, and a faster source, such as an exchange WebSocket, could replace the poller without
+  changing anything after Kafka.
+- **At-least-once instead of exactly-once.** Simpler than Kafka transactions. The PostgreSQL writes are
+  idempotent, which integration tests prove by replaying batches. Bronze files aren't, so readers drop duplicates
+  by `event_id`.
+- **Core and extras.** `make up` starts only what the product needs. Monitoring, the lakehouse and Spark are
+  Compose profiles: kept, tested and one command away, but not running by default.
 - **Coin as the Kafka key.** Guarantees per-coin ordering while allowing parallel consumers across 6
   partitions.
 - **Avro migration by dual-writing.** The producer writes both topics, so the consumer moved to Avro with
@@ -384,8 +427,8 @@ make lint
 ```
 
 CI runs lint, unit tests, integration tests against a PostgreSQL service container, a dbt build with
-semantic layer validation, and a Docker build with the Dagster tests, on every push to `main` and `dev` and on
-every pull request.
+semantic layer validation, and a Docker build with the Dagster tests, on every push to `main` and on every
+pull request.
 
 ## Limitations and next steps
 
@@ -394,7 +437,7 @@ every pull request.
 - On a laptop the stream pauses while the computer sleeps. After it wakes, Docker's clock can lag for a
   few minutes, so the first poll is rejected as `event_time_in_future` and lands in the dead-letter topic.
 - Single Kafka broker with replication factor 1; production would use 3 brokers.
-- Bronze is on local disk; object storage (S3) would be the production choice.
+- Bronze is written to local disk first; only the lakehouse extra copies it to S3 (Iceberg).
 - Pipeline health checks are on the dashboard but don't send alerts yet; the emails are about coin risk only.
 - Risk scores are relative (riskier than the rest of the market), not absolute, and not financial advice.
 - The semantic layer is queried with the MetricFlow CLI; serving it to BI tools over an API needs dbt Cloud or
