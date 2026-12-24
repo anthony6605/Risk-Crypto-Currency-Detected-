@@ -2,6 +2,21 @@
 
 One entry per change in the rebuild: the problem, what we chose, and what we gave up.
 
+**In short:** there is now one path to a risk score. Prices go from CoinGecko through Kafka into `price_bars_1m`, and
+one formula (`src/risk/live_features.py`) scores them. The batch only loads history, which fills holes in the
+stream. Each folder has one job, `make up` starts only the 11 services the product needs, and the README and
+[architecture.md](architecture.md) describe what the code does.
+
+| # | Change | Commit |
+|---|---|---|
+| 1 | Batch fills the gaps in the stream | `e87ff20a` |
+| 2 | Late events are no longer rejected | `e08d8ec2` |
+| 3 | One risk formula | `b7f05477` |
+| 4 | Folders that match the pipeline | `09f95217` |
+| 5 | Core services and optional extras | `f56db648` |
+| 6 | README and one architecture page | `16311a4a` |
+| 7 | `make backfill` rebuilds its image | this commit |
+
 ## 1. Batch fills the gaps in the stream
 
 - **Problem:** `price_bars_1m` only has prices from while the stream was running. A sleeping laptop leaves holes,
@@ -54,3 +69,21 @@ One entry per change in the rebuild: the problem, what we chose, and what we gav
   all three; `make down` stops everything. The AWS server keeps monitoring on with `profiles: !reset []`.
 - **Gave up:** dashboards and metrics history aren't there unless you ask for them, and the Dagster job `hourly_lake`
   fails if its schedule is on without the lakehouse. `!reset` needs Docker Compose 2.24.6 or newer.
+
+## 6. README and one architecture page
+
+- **Problem:** the README called the system real-time in places, said every write was idempotent, missed
+  monitoring and the lakehouse, and had numbers that were out of date (45 excluded coins instead of 35, 105 tests).
+  Its diagram still pointed at `current_risk`.
+- **Chose:** a README that says micro-batch, explains what Kafka adds at this volume, separates the core from the
+  extras and counts the tests; and `docs/architecture.md`, one page with the core, each component and what breaks
+  without it, and the path of one Bitcoin price. Every statement was checked against the code.
+- **Gave up:** some numbers (catalog size, flush time) are a snapshot from Dec 25, 2026 and will drift.
+
+## 7. `make backfill` rebuilds its image
+
+- **Problem:** on the first real run after the rebuild, `make backfill` failed with "No module named
+  src.jobs.load_history". `batch` is in its own profile, so `make up` never rebuilds it and its image still had
+  `main.py`.
+- **Chose:** `docker compose run --rm --build batch`, so the image is rebuilt from the current code each time.
+- **Gave up:** a few seconds per run while Docker checks the image (layers are cached, so a full rebuild is rare).
