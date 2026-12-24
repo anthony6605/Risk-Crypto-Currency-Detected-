@@ -161,6 +161,11 @@ def create_tables(engine):
         """
     )
 
+    # Migration: 'stream' (the consumer) or 'backfill' (src/jobs/fill_bar_gaps.py)
+    add_bar_source = text(
+        "ALTER TABLE price_bars_1m ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'stream';"
+    )
+
     create_price_bars_index = text(
         "CREATE INDEX IF NOT EXISTS idx_price_bars_1m_bar_start ON price_bars_1m (bar_start);"
     )
@@ -281,6 +286,9 @@ def create_tables(engine):
         )
         connection.execute(
             create_price_bars
+        )
+        connection.execute(
+            add_bar_source
         )
         connection.execute(
             create_price_bars_index

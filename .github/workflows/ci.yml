@@ -44,7 +44,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt -r requirements-dev.txt
-      - run: pytest -q tests/test_db_upserts.py
+      - run: pytest -q tests/test_db_upserts.py tests/test_fill_bar_gaps_db.py
 
   dbt:
     runs-on: ubuntu-latest
