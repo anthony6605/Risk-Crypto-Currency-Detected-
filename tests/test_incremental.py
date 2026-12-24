@@ -2,7 +2,7 @@ from datetime import timedelta
 
 import pandas as pd
 
-from src.pipeline.incremental import compute_extraction_window, keep_new_rows
+from src.history.windows import compute_extraction_window, keep_new_rows
 
 
 def test_first_run_backfills_30_days(now):

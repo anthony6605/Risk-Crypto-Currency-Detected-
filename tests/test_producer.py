@@ -23,7 +23,7 @@ def test_build_event_maps_coingecko_fields():
 
 
 def test_built_events_pass_validation():
-    assert validate_event(build_event(market(), POLLED_AT), now=POLLED_AT) == []
+    assert validate_event(build_event(market(), POLLED_AT)) == []
 
 
 def test_excluded_and_incomplete_coins_are_skipped():

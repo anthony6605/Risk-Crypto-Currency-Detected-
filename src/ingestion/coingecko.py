@@ -1,6 +1,6 @@
 import requests
 
-from config.configs import COINGECKO_API_KEY, COINGECKO_BASE_URL
+from src.config.settings import COINGECKO_API_KEY, COINGECKO_BASE_URL
 
 
 class CoinGeckoClient:

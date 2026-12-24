@@ -25,7 +25,7 @@ PRICE_EVENTS_SCHEMA = Schema(
     NestedField(10, "volume_24h_quote", DoubleType()),
     NestedField(11, "event_time", TimestamptzType(), required=True),
     NestedField(12, "ingested_at", TimestamptzType()),
-    # Added later by schema evolution (Step 47.7); listed here so a new environment
+    # Added later by schema evolution; listed here so a new environment
     # creates the same table
     NestedField(13, "quote_asset", StringType(), doc="Quote currency, e.g. USDT"),
     identifier_field_ids=[1],
@@ -48,7 +48,7 @@ def get_catalog():
         "warehouse": f"s3://{os.environ.get('LAKE_BUCKET', 'riskcoin-lake')}/warehouse",
         "s3.region": os.environ.get("AWS_REGION", "us-east-1"),
     }
-    # Local S3-compatible storage needs an endpoint and keys. On AWS (Step 51) leave
+    # Local S3-compatible storage needs an endpoint and keys. On AWS leave
     # these unset and the EC2 instance role provides credentials.
     if os.environ.get("S3_ENDPOINT"):
         properties["s3.endpoint"] = os.environ["S3_ENDPOINT"]

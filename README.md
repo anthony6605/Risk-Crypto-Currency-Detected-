@@ -52,10 +52,14 @@ flowchart LR
     end
 
     subgraph Batch
-        CG[CoinGecko REST] --> M[main.py<br/>watermarks + audit]
-        M --> B2[Bronze / Silver / Gold] --> CR[(current_risk)]
+        CG[CoinGecko REST] --> M[load_history.py<br/>watermarks + audit]
+        M --> B2[Bronze / Silver<br/>hourly history]
         CG --> CAT[refresh_coin_catalog.py<br/>daily] --> CC[(coin_catalog)]
     end
+
+    B2 -- hourly history --> FG[fill_bar_gaps.py<br/>every 3 hours]
+    CG -- 5-minute prices --> FG
+    FG -- missing bars only --> BARS
 
     subgraph Warehouse[dbt, hourly]
         LRH --> FR[(fct_coin_risk_hourly)]
@@ -93,10 +97,14 @@ docker compose up -d --build
 ```
 
 Open http://localhost:8501. The producer polls as soon as it starts, so prices appear within a minute.
-Risk scores take longer: a coin is scored once it has 60 price updates in the last 24 hours, which is
-about 10 hours of polling. Until then the dashboard shows how close the coins are.
+Risk scores need 60 prices in the last 24 hours, which is about 10 hours of polling. To get them right away,
+fill in the past from CoinGecko's history (about 5 minutes for 100 coins):
 
-To load 30 days of hourly CoinGecko history for the top 100 coins (the Batch history tab):
+```bash
+make fill-gaps
+```
+
+To load 30 days of hourly CoinGecko history for the top 100 coins (used to fill gaps older than a day):
 
 ```bash
 docker compose run --rm batch
@@ -142,7 +150,7 @@ points them at `postgres:5432` and `kafka:29092` instead.
 
 **CoinGecko API budget.** The free Demo plan allows about 10,000 calls a month (30 a minute). Polling uses
 about 4,300 (one call returns all 100 coins), the daily batch about 3,100 (one call per coin) and the coin
-catalog about 120, so together they are close to the limit. To save calls, raise
+catalog about 120. Filling gaps is capped at 2,000, so together they are close to the limit. To save calls, raise
 `poll_interval_seconds` in `config/stream.yaml` or lower `top_n.size` in `config/coins.yaml`.
 
 ## Features
@@ -204,13 +212,19 @@ read the same events, their bars can be compared row by row.
 are safe. The coin universe is configurable (`config/coins.yaml`) and requests are throttled for the free
 API tier. On a Mac, `scripts/run_pipeline.sh` can run it from cron every hour; it runs at most once a day.
 
+**Batch repairs the stream.** `fill_bar_gaps.py` finds holes in the 1-minute bars (the laptop slept, the
+consumer was down, a coin is new) and fills them: 5-minute CoinGecko prices for the last 24 hours, and the hourly
+Silver history for 1 to 6 days ago. It never changes an existing bar, marks its own with `source = 'backfill'`,
+and stops at a monthly call budget (`config/stream.yaml`). It only fills time before a coin's newest bar, so a
+stream that is down still looks down to the freshness checks. Missed risk scores are not made up afterwards.
+
 **Coin catalog.** A daily job reads the top 1,000 coins and maps each symbol to its CoinGecko id, name and
 market cap, resolving symbol collisions by market cap, with manual overrides in
 `config/symbol_overrides.yaml`.
 
 **Dashboard.** Streamlit, refreshed every 60 seconds: the trader watchlist, a ranked live risk table with filters, a 24 h price
 chart and risk features per coin, pipeline health (data freshness, rejected events, stream throughput,
-job runs) and the batch risk table.
+job runs).
 
 ## By the numbers
 
@@ -221,8 +235,8 @@ job runs) and the batch risk table.
 | Average consumer flush time | 0.14 s for a 100-event poll |
 | Symbols in the coin catalog | 978 |
 | Coins with hourly history (batch) | 101 |
-| CoinGecko calls per month | about 7,500 of the free plan's 10,000 |
-| Automated tests | 93 (81 unit, 9 PostgreSQL integration, 3 Dagster) |
+| CoinGecko calls per month | about 7,500 of the free plan's 10,000, plus up to 2,000 to fill gaps |
+| Automated tests | 105 (85 unit, 17 PostgreSQL integration, 3 Dagster) |
 | dbt | 13 models, 1 snapshot, 33 tests |
 | Semantic layer metrics | 10 |
 
@@ -242,6 +256,7 @@ config/
   alerts.yaml               alert level, cooldown and digest size
 schemas/price_event.avsc    Avro schema for price events
 src/
+  config/                   reads the YAML files and .env
   ingestion/coingecko.py    CoinGecko API client
   streaming/
     producer.py             CoinGecko -> Kafka (JSON + Avro)
@@ -255,18 +270,18 @@ src/
   alerts/                   alert rules, email text and SMTP sender
   jobs/
     compute_live_risk.py    every 5 minutes
+    load_history.py         daily, CoinGecko hourly history into Silver
+    fill_bar_gaps.py        every 3 hours, repairs the bars from history
     refresh_coin_catalog.py daily
     risk_alerts.py          every 15 minutes
     daily_digest.py         daily
-  pipeline/incremental.py   watermark windows for batch history
-  transformation/, quality/ batch features, risk score and data checks
-  database/                 schema, loaders, control tables (watermarks, audit)
+  history/                  past prices: watermark windows, cleaning, checks, Silver files, gap finding
+  database/                 schema, control tables (watermarks, audit)
 app/
   dashboard.py              Streamlit dashboard
   api.py, api_queries.py    read-only FastAPI service
 transform/                  dbt models, tests and the MetricFlow semantic layer
 orchestration/              Dagster assets, jobs and schedules
-main.py                     batch history pipeline
 scripts/                    operational tools (below)
 tests/                      unit + PostgreSQL integration tests
 ```
@@ -285,7 +300,7 @@ Operational tools in `scripts/`:
 | Table | Grain | Written by |
 |-------|-------|------------|
 | `live_prices` | one row per coin, latest price | consumer |
-| `price_bars_1m` | one row per coin per minute with an update (8 days kept) | consumer |
+| `price_bars_1m` | one row per coin per minute with an update (8 days kept) | consumer, `fill_bar_gaps.py` |
 | `price_bars_1m_spark` | the same bars, built by Spark | Spark job |
 | `live_risk` | one row per scored coin | live risk job |
 | `live_risk_history` | one row per scored coin per run (30 days kept) | live risk job |
@@ -294,7 +309,6 @@ Operational tools in `scripts/`:
 | `risk_alert_state` | one row per coin, its level at the last alert run | risk alert job |
 | `risk_alert_log` | one row per alerted coin or digest | risk alert and digest jobs |
 | `coin_catalog` | one row per symbol | coin catalog job |
-| `current_risk` | one row per coin (CoinGecko history) | batch pipeline |
 | `pipeline_watermarks` | one row per pipeline and coin | batch pipeline |
 | `pipeline_audit` | one row per run, coin or stream flush | every job |
 | view `live_prices_enriched` | live prices joined to the catalog | |
@@ -351,6 +365,10 @@ an `offset_window` (`avg_risk_score_change_24h`) must be grouped by `metric_time
   table, so it can be checked against the existing bars before anything depends on it.
 - **Pure functions for business logic.** Bars, validation, risk features and the dashboard's health rules
   have no I/O, so they're unit tested in isolation; jobs only handle reading and writing.
+- **One risk formula.** Every risk score comes from the stream (`src/risk/live_features.py`). The batch used
+  to score coins too, with a different formula, so a coin could be HIGH in one tab and LOW in another. Now
+  the batch only loads history, which fills gaps in the stream. The trade-off: the batch score also used a
+  7-day drawdown and trading volume, and the live score has neither.
 - **Relative risk score.** Percentile ranks across coins need no hand-tuned thresholds and are easy to
   explain; the trade-off is that the score says "riskier than the rest of the market", not an absolute level.
 
@@ -372,7 +390,7 @@ every pull request.
 ## Limitations and next steps
 
 - Prices update every 10 minutes, the free API's practical limit, so "live" means minutes, not seconds,
-  and a coin needs about 10 hours of polling before it gets a risk score.
+  and a new coin gets its first risk score after the next gap fill (every 3 hours).
 - On a laptop the stream pauses while the computer sleeps. After it wakes, Docker's clock can lag for a
   few minutes, so the first poll is rejected as `event_time_in_future` and lands in the dead-letter topic.
 - Single Kafka broker with replication factor 1; production would use 3 brokers.

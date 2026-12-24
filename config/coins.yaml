@@ -1,4 +1,4 @@
-# Which coins get the 30-day CoinGecko history backfill (the batch job, main.py).
+# Which coins get the 30-day CoinGecko history backfill (the batch job, src/jobs/load_history.py).
 #
 # mode: "list"  -> use the coins below
 # mode: "top_n" -> use the top N by market cap from CoinGecko
