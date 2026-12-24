@@ -60,8 +60,9 @@ test-dagster:
 lint:
 	$(PYTHON) -m ruff check .
 
+# --build: batch is in its own profile, so make up never rebuilds its image
 backfill:
-	docker compose run --rm batch
+	docker compose run --rm --build batch
 
 # Dagster jobs, run now instead of waiting for their schedule (needs the stack running)
 DAGSTER_JOB := docker compose exec dagster dagster job execute -m orchestration.definitions -j
