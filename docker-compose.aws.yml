@@ -1,4 +1,4 @@
-# Changes for the AWS server (Step 51). Used as:
+# Changes for the AWS server. Used as:
 #   docker compose -f docker-compose.yml -f docker-compose.aws.yml up -d
 services:
   # Amazon S3 replaces the local object store, so these only start with --profile local-lake.
@@ -10,6 +10,12 @@ services:
   # Spark needs more memory than the default instance has; start it with --profile spark.
   spark-bars:
     profiles: ["spark"]
+
+  # Monitoring is optional on a laptop, but the server always runs it
+  prometheus:
+    profiles: !reset []
+  grafana:
+    profiles: !reset []
 
   dagster:
     environment:

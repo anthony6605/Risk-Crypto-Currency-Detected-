@@ -3,43 +3,6 @@ from sqlalchemy import text
 
 def create_tables(engine):
 
-    create_current_risk = text(
-        """
-        CREATE TABLE IF NOT EXISTS current_risk (
-
-            coin_id VARCHAR(100) PRIMARY KEY,
-
-            timestamp TIMESTAMPTZ NOT NULL,
-
-            price DOUBLE PRECISION,
-
-            volatility_24 DOUBLE PRECISION,
-
-            momentum_24 DOUBLE PRECISION,
-
-            drawdown_168 DOUBLE PRECISION,
-
-            turnover_ratio DOUBLE PRECISION,
-
-            volatility_score DOUBLE PRECISION,
-
-            drawdown_score DOUBLE PRECISION,
-
-            momentum_score DOUBLE PRECISION,
-
-            liquidity_score DOUBLE PRECISION,
-
-            risk_score DOUBLE PRECISION,
-
-            risk_level VARCHAR(20),
-
-            updated_at TIMESTAMPTZ
-                DEFAULT CURRENT_TIMESTAMP
-
-        );
-        """
-    )
-
     create_watermarks = text(
         """
         CREATE TABLE IF NOT EXISTS pipeline_watermarks (
@@ -86,7 +49,7 @@ def create_tables(engine):
         """
     )
 
-    # Migration (Step 40): safe to run every time
+    # Migration: safe to run every time
     add_rows_rejected = text(
         "ALTER TABLE pipeline_audit ADD COLUMN IF NOT EXISTS rows_rejected INTEGER DEFAULT 0;"
     )
@@ -159,6 +122,11 @@ def create_tables(engine):
             PRIMARY KEY (base_asset, bar_start)
         );
         """
+    )
+
+    # Migration: 'stream' (the consumer) or 'backfill' (src/jobs/fill_bar_gaps.py)
+    add_bar_source = text(
+        "ALTER TABLE price_bars_1m ADD COLUMN IF NOT EXISTS source VARCHAR(10) NOT NULL DEFAULT 'stream';"
     )
 
     create_price_bars_index = text(
@@ -259,9 +227,6 @@ def create_tables(engine):
         )
 
         connection.execute(
-            create_current_risk
-        )
-        connection.execute(
             create_watermarks
         )
         connection.execute(
@@ -281,6 +246,9 @@ def create_tables(engine):
         )
         connection.execute(
             create_price_bars
+        )
+        connection.execute(
+            add_bar_source
         )
         connection.execute(
             create_price_bars_index

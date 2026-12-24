@@ -11,9 +11,13 @@ with bars as (
     select * from {{ ref('stg_price_bars') }}
 
     {% if is_incremental() %}
-    -- Rebuild the latest hour already in the table (it may have been partial) and everything after it
-    -- (everything, if the first build ran before any prices arrived and left the table empty)
-    where bar_start >= (select coalesce(max(hour_start), '-infinity') from {{ this }})
+    -- Rebuild the last 7 days, because fill_bar_gaps.py adds bars to past hours, or further back
+    -- if dbt hasn't run for longer (everything, if the first build left the table empty).
+    -- Bars are kept for 8 days, so every rebuilt hour still has all of its bars.
+    where bar_start >= least(
+        (select coalesce(max(hour_start), '-infinity') from {{ this }}),
+        date_trunc('hour', current_timestamp - interval '7 days', 'UTC')
+    )
     {% endif %}
 
 )

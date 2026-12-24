@@ -1,15 +1,30 @@
 # One-word commands for the RiskCoin stack, e.g. `make up` or `make test`.
-.PHONY: up down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs mf mf-validate \
-	alerts digest api test-dagster
+.PHONY: up up-monitoring up-lake up-spark up-all down ps logs test test-db lint backfill catalog job psql dashboard dbt-setup dbt-build dbt dbt-docs mf mf-validate \
+	alerts digest api test-dagster fill-gaps
 
 # Use the project's virtual environment when there is one
 PYTHON := $(if $(wildcard venv/bin/python),venv/bin/python,python3)
 
+# The core: prices, Kafka, risk, Dagster, API and dashboard. The extras below are optional.
 up:
 	docker compose up -d --build
 
+up-monitoring:
+	docker compose --profile monitoring up -d --build
+
+up-lake:
+	docker compose --profile local-lake up -d --build
+
+up-spark:
+	docker compose --profile spark up -d --build
+
+# Every extra. The profiles are named, because "*" would also start the one-off batch job.
+up-all:
+	docker compose --profile monitoring --profile local-lake --profile spark up -d --build
+
+# Stops the extras too: a plain "docker compose down" leaves services from a profile running
 down:
-	docker compose down
+	docker compose --profile "*" down
 
 ps:
 	docker compose ps
@@ -32,7 +47,7 @@ test-db:
 		sleep 1; \
 	done
 	TEST_DATABASE_URL=postgresql+psycopg2://riskcoin:riskcoin@localhost:55432/riskcoin_test \
-		$(PYTHON) -m pytest -q tests/test_db_upserts.py; \
+		$(PYTHON) -m pytest -q tests/test_db_upserts.py tests/test_fill_bar_gaps_db.py; \
 		status=$$?; docker stop riskcoin_test_db > /dev/null; exit $$status
 
 # Dagster is only installed in the Docker image, so its tests run there
@@ -53,6 +68,10 @@ DAGSTER_JOB := docker compose exec dagster dagster job execute -m orchestration.
 
 catalog:
 	$(DAGSTER_JOB) daily_catalog
+
+# Fill holes in the live prices with CoinGecko history (Dagster also runs it every 3 hours)
+fill-gaps:
+	$(DAGSTER_JOB) fill_bar_gaps
 
 # Any Dagster job, e.g. make job JOB=hourly_dbt
 job:

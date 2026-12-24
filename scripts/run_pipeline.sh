@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the RiskCoin batch pipeline (main.py, the CoinGecko history backfill).
+# Runs the RiskCoin batch pipeline (src/jobs/load_history.py, the CoinGecko history backfill).
 # cron calls this every hour (see: crontab -l), but the batch runs at most once
 # per day (step 3). Use --force to run anyway.
 set -euo pipefail
@@ -58,7 +58,7 @@ cd "$PROJECT_DIR"
 log "===== run started ====="
 
 batch_exit=0
-if "$PYTHON" -u main.py >> "$LOG_FILE" 2>&1; then
+if "$PYTHON" -u -m src.jobs.load_history >> "$LOG_FILE" 2>&1; then
     log "===== run finished OK ====="
 else
     batch_exit=$?
