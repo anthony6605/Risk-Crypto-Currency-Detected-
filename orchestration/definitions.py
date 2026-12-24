@@ -176,7 +176,14 @@ catalog_job = dg.define_asset_job(
 dbt_job = dg.define_asset_job("hourly_dbt", selection=dg.AssetSelection.assets(riskcoin_dbt))
 history_job = dg.define_asset_job("history_backfill", selection=dg.AssetSelection.assets(coingecko_history))
 gaps_job = dg.define_asset_job("fill_bar_gaps", selection=dg.AssetSelection.assets(bar_gaps_filled))
-lake_job = dg.define_asset_job("hourly_lake", selection=dg.AssetSelection.assets(iceberg_price_events))
+lake_job = dg.define_asset_job(
+    "hourly_lake",
+    selection=dg.AssetSelection.assets(iceberg_price_events),
+    description=(
+        "Needs the lakehouse: make up-lake on a laptop, or S3 on AWS. "
+        "Leave its schedule off without it."
+    ),
+)
 alerts_job = dg.define_asset_job("risk_alerts_job", selection=dg.AssetSelection.assets(risk_alerts))
 digest_job = dg.define_asset_job("daily_digest", selection=dg.AssetSelection.assets(risk_digest))
 health_job = dg.define_asset_job("stream_health", selection=dg.AssetSelection.checks(price_bars_are_fresh))

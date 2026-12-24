@@ -189,7 +189,9 @@ services:
 
   # S3-compatible object storage for the Iceberg lakehouse.
   # S3 API on port 9000; web console at http://localhost:9001/rustfs/console/
+  # Optional: make up-lake (or --profile local-lake). Only the Dagster job hourly_lake needs it.
   lake:
+    profiles: ["local-lake"]
     image: rustfs/rustfs:1.0.4
     container_name: riskcoin_lake
     command: /data
@@ -205,6 +207,7 @@ services:
 
   # Creates the bucket, then exits. Safe on every start (|| true when it already exists).
   lake-init:
+    profiles: ["local-lake"]
     image: amazon/aws-cli:2.31.0
     depends_on:
       - lake
@@ -242,7 +245,9 @@ services:
 
   # Prometheus scrapes the producer (:8000) and consumer (:8001) metrics and
   # evaluates the alert rules in monitoring/prometheus. http://localhost:9090
+  # Optional: make up-monitoring (or --profile monitoring)
   prometheus:
+    profiles: ["monitoring"]
     image: prom/prometheus:v3.15.1
     container_name: riskcoin_prometheus
     command:
@@ -258,6 +263,7 @@ services:
   # Dashboards and data sources come from monitoring/grafana. http://localhost:3001
   # (Dagster has 3000); log in as admin with GRAFANA_ADMIN_PASSWORD from .env
   grafana:
+    profiles: ["monitoring"]
     image: grafana/grafana:13.2.4
     container_name: riskcoin_grafana
     depends_on:
@@ -308,7 +314,9 @@ services:
 
   # Spark Structured Streaming shadow job (bars -> price_bars_1m_spark).
   # Spark UI while it runs: http://localhost:4040
+  # Optional: make up-spark (or --profile spark)
   spark-bars:
+    profiles: ["spark"]
     build:
       context: .
       dockerfile: Dockerfile.spark
