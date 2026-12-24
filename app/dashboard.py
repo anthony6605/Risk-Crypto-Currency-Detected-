@@ -136,8 +136,6 @@ ORDER BY audit_id DESC
 LIMIT 50
 """
 
-BATCH_SQL = "SELECT * FROM current_risk ORDER BY risk_score DESC"
-
 
 @st.cache_resource
 def engine():
@@ -419,19 +417,11 @@ def pipeline_tab():
     st.dataframe(query(RUNS_SQL), hide_index=True, width="stretch", column_config=duration)
 
 
-def batch_tab():
-    st.caption("Risk from the daily CoinGecko history batch (main.py), computed from hourly prices.")
-    try:
-        st.dataframe(query(BATCH_SQL), hide_index=True, width="stretch")
-    except Exception as exc:
-        st.warning(f"Batch table not available: {exc}")
-
-
 @st.fragment(run_every=f"{REFRESH_SECONDS}s")
 def live_page(levels, min_volume, search):
     health = health_section()
-    tab_watchlist, tab_risk, tab_coin, tab_pipeline, tab_batch = st.tabs(
-        ["Trader watchlist", "Live risk", "Coin detail", "Pipeline", "Batch history"]
+    tab_watchlist, tab_risk, tab_coin, tab_pipeline = st.tabs(
+        ["Trader watchlist", "Live risk", "Coin detail", "Pipeline"]
     )
     with tab_watchlist:
         watchlist_tab(health, levels, search)
@@ -441,8 +431,6 @@ def live_page(levels, min_volume, search):
         coin_detail_tab()
     with tab_pipeline:
         pipeline_tab()
-    with tab_batch:
-        batch_tab()
 
 
 def main():
