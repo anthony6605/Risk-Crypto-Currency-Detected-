@@ -9,13 +9,13 @@ stream. Each folder has one job, `make up` starts only the 11 services the produ
 
 | # | Change | Commit |
 |---|---|---|
-| 1 | Batch fills the gaps in the stream | `e87ff20a` |
-| 2 | Late events are no longer rejected | `e08d8ec2` |
-| 3 | One risk formula | `b7f05477` |
-| 4 | Folders that match the pipeline | `09f95217` |
-| 5 | Core services and optional extras | `f56db648` |
-| 6 | README and one architecture page | `16311a4a` |
-| 7 | `make backfill` rebuilds its image | this commit |
+| 1 | Batch fills the gaps in the stream | `2c151366` |
+| 2 | Late events are no longer rejected | `aad9b811` |
+| 3 | One risk formula | `12ad8745` |
+| 4 | Folders that match the pipeline | `74afc1e9` |
+| 5 | Core services and optional extras | `93476b7a` |
+| 6 | README and one architecture page | `b6317e13` |
+| 7 | `make backfill` rebuilds its image | `a8bd3344` |
 
 ## 1. Batch fills the gaps in the stream
 
