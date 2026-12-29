@@ -230,7 +230,8 @@ read the same events, their bars can be compared row by row.
 **Incremental batch history.** CoinGecko history loads use per-coin watermarks and the
 `market_chart/range` endpoint, so each run fetches only new data; Silver merges de-duplicate so reruns
 are safe. The coin universe is configurable (`config/coins.yaml`) and requests are throttled for the free
-API tier. On a Mac, `scripts/run_pipeline.sh` can run it from cron every hour; it runs at most once a day.
+API tier. Dagster owns the daily load (the `history_backfill` schedule, 04:05 UTC). `scripts/run_pipeline.sh`
+runs the same load by hand when Dagster is down; it runs at most once a day unless you pass `--force`.
 
 **Batch repairs the stream.** `fill_bar_gaps.py` finds holes in the 1-minute bars (the laptop slept, the
 consumer was down, a coin is new) and fills them: 5-minute CoinGecko prices for the last 24 hours, and the hourly
@@ -328,7 +329,7 @@ Operational tools in `scripts/`:
 - `kafka_smoke_test.py` does a produce/consume round trip on its own `crypto.smoke_test` topic.
 - `rebuild_bars.py` rebuilds a day's 1-minute bars from Bronze Parquet.
 - `validate_coins.py` checks the CoinGecko ids in `config/coins.yaml`.
-- `run_pipeline.sh` wraps the batch for cron (once a day, with a lock and a database check).
+- `run_pipeline.sh` runs the history load by hand when Dagster is down (once a day, with a lock and a database check).
 
 ## Data model
 

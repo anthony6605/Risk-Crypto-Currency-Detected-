@@ -1,7 +1,12 @@
 #!/bin/bash
-# Runs the RiskCoin batch pipeline (src/jobs/load_history.py, the CoinGecko history backfill).
-# cron calls this every hour (see: crontab -l), but the batch runs at most once
-# per day (step 3). Use --force to run anyway.
+# Runs the CoinGecko history load (src/jobs/load_history.py) by hand.
+#
+# Dagster owns this job: the history_backfill schedule runs it daily at 04:05 UTC.
+# Use this script only when Dagster is down. It runs the load at most once per day
+# (step 3); use --force to run anyway.
+#
+# It used to run from cron every hour. If `crontab -l` still lists it, remove that
+# line, or the history loads twice a day (twice the CoinGecko calls).
 set -euo pipefail
 
 # The project folder is the folder above this script, so no path needs editing
@@ -44,8 +49,6 @@ fi
 
 # 3. At most one batch run per calendar day. The batch makes one CoinGecko call
 #    per coin (about 100), so running it hourly would blow through the free plan.
-#    cron still calls this every hour, so if the Mac was asleep, the next hour
-#    it is awake catches up.
 LAST_RUN_FILE="$LOG_DIR/.last_run_date"
 TODAY="$(date +%Y-%m-%d)"
 if [ "${1:-}" != "--force" ] && [ "$(cat "$LAST_RUN_FILE" 2>/dev/null)" = "$TODAY" ]; then
