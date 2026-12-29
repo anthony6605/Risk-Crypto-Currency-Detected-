@@ -22,6 +22,10 @@ POLL_SECONDS = STREAM_CONFIG["poll_interval_seconds"]
 PRICE_STALE_AFTER_S = 2.5 * POLL_SECONDS
 # The live-risk job runs every 5 minutes (docker-compose.yml): stale after two missed runs
 RISK_STALE_AFTER_S = 600
+# hourly_dbt (Dagster) builds the current hour at :10, so the newest dbt hour is normally up to
+# about 70 minutes behind the newest bar. More than 2 hours means an hourly build was missed.
+# Measured against the bars, not the clock, so a stopped stream only gives the price warning.
+DBT_BEHIND_AFTER_S = 2 * 3600
 
 # Risk freshness comes from the live-risk job's last successful run, not from the
 # scores, so it still works while no coin has enough data to be scored.
@@ -43,6 +47,15 @@ SELECT
     (SELECT COUNT(*) FROM pipeline_audit
       WHERE status = 'FAILED'
         AND started_at > CURRENT_TIMESTAMP - INTERVAL '1 hour')                       AS failed_1h
+"""
+
+# Separate from HEALTH_SQL: the marts schema doesn't exist until dbt has run once
+DBT_HEALTH_SQL = """
+SELECT
+    EXISTS (SELECT 1 FROM price_bars_1m)                                             AS has_bars,
+    EXISTS (SELECT 1 FROM marts.fct_price_hourly)                                    AS dbt_built,
+    EXTRACT(EPOCH FROM (SELECT MAX(bar_start) FROM price_bars_1m)
+                     - (SELECT MAX(hour_start) FROM marts.fct_price_hourly))         AS dbt_behind_s
 """
 
 RISK_SQL = """
@@ -207,6 +220,12 @@ def pipeline_status(health):
         problems.append("the live-risk job hasn't run yet")
     elif health["risk_lag_s"] > RISK_STALE_AFTER_S:
         problems.append(f"the live-risk job last ran {format_lag(health['risk_lag_s'])} ago")
+    if health["has_bars"]:
+        if not health["dbt_built"]:
+            problems.append("the dbt tables are empty (has hourly_dbt run?)")
+        elif health["dbt_behind_s"] > DBT_BEHIND_AFTER_S:
+            problems.append(f"the dbt tables are {format_lag(health['dbt_behind_s'])} behind the prices "
+                            "(is Dagster running?)")
     if health["failed_1h"] > 0:
         failed = int(health["failed_1h"])
         problems.append(f"{failed} failed run{'s' if failed != 1 else ''} in the last hour")
@@ -218,8 +237,16 @@ def pipeline_status(health):
     return "ok", "Pipeline healthy: prices and risk scores are up to date."
 
 
+def dbt_health():
+    try:
+        return query(DBT_HEALTH_SQL).iloc[0]
+    except pd.errors.DatabaseError:  # pandas' wrapper; here dbt hasn't created the marts yet
+        bars = query("SELECT EXISTS (SELECT 1 FROM price_bars_1m) AS has_bars").iloc[0]
+        return pd.Series({"has_bars": bars.has_bars, "dbt_built": False, "dbt_behind_s": None})
+
+
 def health_section():
-    health = query(HEALTH_SQL).iloc[0]
+    health = pd.concat([query(HEALTH_SQL).iloc[0], dbt_health()])
     state, message = pipeline_status(health)
     if state == "ok":
         st.success(message)

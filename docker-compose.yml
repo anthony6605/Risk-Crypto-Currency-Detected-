@@ -227,11 +227,16 @@ services:
   # Dagster runs the batch work on schedules, with retries and run history:
   # the coin catalog, the CoinGecko history (src/jobs/load_history.py), dbt and a stream freshness check.
   # UI: http://localhost:3000. Schedules start switched off; turn them on once in the UI.
+  # At start it closes runs the last container left in progress, then the watchdog runs dagster dev
+  # and exits when the code server stays unreachable, so Docker restarts the container.
+  # init: true reaps the processes dagster dev leaves behind (docs/decisions.md, entry 8).
   dagster:
     <<: *app
+    init: true
     command: >
       sh -c "cp orchestration/dagster.yaml $$DAGSTER_HOME/ &&
-      exec dagster dev -h 0.0.0.0 -p 3000 -m orchestration.definitions"
+      (python -m orchestration.fail_orphaned_runs || echo 'Could not close old runs; starting Dagster anyway') &&
+      exec sh scripts/dagster_supervisor.sh dagster dev -h 0.0.0.0 -p 3000 -m orchestration.definitions"
     environment:
       <<: *docker-env
       DBT_HOST: postgres

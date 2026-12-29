@@ -64,3 +64,27 @@ def test_history_still_retries_errors_that_stop_the_whole_run():
     from orchestration.definitions import RETRY, coingecko_history
 
     assert coingecko_history.op.retry_policy == RETRY
+
+
+def test_runs_left_in_progress_by_a_killed_container_are_closed_at_startup():
+    # max_concurrent_runs is 1, so one run stuck in STARTED would block every other job.
+    # (Dagster won't build a fake QUEUED run without a job origin; the kill test in
+    # docs/decisions.md entry 8 showed real queued runs then start.)
+    from orchestration.fail_orphaned_runs import fail_orphaned_runs
+
+    status = dg.DagsterRunStatus
+    with dg.DagsterInstance.ephemeral() as instance:
+        for run_id, run_status in [("started", status.STARTED), ("starting", status.STARTING),
+                                   ("canceling", status.CANCELING), ("not_started", status.NOT_STARTED),
+                                   ("done", status.SUCCESS)]:
+            instance.add_run(dg.DagsterRun(job_name="any_job", run_id=run_id, status=run_status))
+
+        closed = fail_orphaned_runs(instance)
+
+        assert sorted(closed) == ["canceling", "started", "starting"]
+        after = {run_id: instance.get_run_by_id(run_id).status
+                 for run_id in ["started", "starting", "canceling", "not_started", "done"]}
+        assert after == {"started": status.FAILURE, "starting": status.FAILURE,
+                         "canceling": status.CANCELED, "not_started": status.NOT_STARTED,
+                         "done": status.SUCCESS}
+        assert fail_orphaned_runs(instance) == []  # nothing left to close
