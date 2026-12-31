@@ -252,7 +252,8 @@ market cap, resolving symbol collisions by market cap, with manual overrides in
 
 **Dashboard.** Streamlit, refreshed every 60 seconds: the trader watchlist, a ranked live risk table with filters, a 24 h price
 chart and risk features per coin, pipeline health (data freshness, rejected events, stream throughput,
-job runs).
+job runs). The health banner turns red when prices or live risk are stale, when a run failed in the last hour, or
+when the dbt tables are more than 2 hours behind the newest bar (so it works when Dagster is down).
 
 ## By the numbers
 
@@ -264,7 +265,7 @@ job runs).
 | Symbols in the coin catalog | 997 (Dec 25, 2026) |
 | Coins with hourly history (batch) | 102 (Dec 25, 2026) |
 | CoinGecko calls per month | about 7,500 of the free plan's 10,000, plus up to 2,000 to fill gaps |
-| Automated tests | 114 (91 unit, 17 PostgreSQL integration, 6 Dagster) |
+| Automated tests | 134 (110 unit, 17 PostgreSQL integration, 7 Dagster) |
 | dbt | 13 models, 1 snapshot, 33 tests |
 | Semantic layer metrics | 10 |
 | Docker Compose services | 11 core, plus 5 optional extras |

@@ -16,6 +16,7 @@ stream. Each folder has one job, `make up` starts only the 11 services the produ
 | 5 | Core services and optional extras | `93476b7a` |
 | 6 | README and one architecture page | `b6317e13` |
 | 7 | `make backfill` rebuilds its image | `a8bd3344` |
+| 8 | Dagster restarts itself; the dashboard warns when dbt falls behind | this commit |
 
 ## 1. Batch fills the gaps in the stream
 
@@ -28,6 +29,9 @@ stream. Each folder has one job, `make up` starts only the 11 services the produ
   filled so a dead stream still looks dead, and API calls stop at 2,000 a month (`config/stream.yaml`).
 - **Gave up:** up to 2,000 more API calls a month, and the fact that every bar came from the stream. Filled hours
   have fewer prices than streamed ones, and missed risk scores are not made up afterwards.
+- **Known limit:** a hole that crosses the 24-hour line is split in two, and each half can be under its limit (90
+  and 60 minutes), so it waits for the next run: the hole from Dec 30 09:52 to 12:00 UTC was missed by the Dec 31
+  11:17 run and filled from Silver by the 12:50 run.
 
 ## 2. Late events are no longer rejected
 
@@ -87,3 +91,45 @@ stream. Each folder has one job, `make up` starts only the 11 services the produ
   `main.py`.
 - **Chose:** `docker compose run --rm --build batch`, so the image is rebuilt from the current code each time.
 - **Gave up:** a few seconds per run while Docker checks the image (layers are cached, so a full rebuild is rare).
+
+## 8. Dagster stopped for 24 hours and nobody noticed
+
+- **What broke:** from Dec 28 10:47 to Dec 29 11:07 UTC no Dagster job ran: no dbt builds, alerts, gap filling,
+  stream health check or catalog refresh. The stream and live risk kept working.
+- **How we noticed:** by accident, a schedule query on Dec 29 returned `DagsterUserCodeUnreachableError`. The dashboard
+  said "Pipeline healthy" the whole time: it checked prices and live risk, not dbt.
+- **Cause:** when the Mac sleeps, Docker pauses. `dagster dev` starts its code server with `--heartbeat-timeout 45`,
+  so after a sleep the code server shuts itself down (4 times, each within 35 s of a Mac sleep). `dagster dev`
+  restarted it 3 times. On Dec 28 the restart began as the Mac slept again, its 180 s startup wait timed out, and the
+  exception ended the thread that restarts the code server. `dagster dev`, the web server and the daemon kept
+  running, so the container looked healthy and `restart: unless-stopped` never fired. Not memory: `OOMKilled` was
+  false and the cgroup counted no OOM kills.
+- **Chose:**
+  - `scripts/dagster_supervisor.sh` runs `dagster dev` and asks the web server every minute whether the code location
+    is loaded (10 s timeout per request, 3 minutes' grace at start). After 5 failures in a row it sends SIGTERM,
+    then SIGKILL after 30 s, and exits 1, so Docker restarts the container. SIGTERM from `docker compose stop` is
+    passed on.
+  - At start, `orchestration/fail_orphaned_runs.py` closes runs a killed container left in progress.
+    `max_concurrent_runs` is 1, so one of them would block every other job.
+  - `init: true` cleans up the processes `dagster dev` leaves behind.
+  - The dashboard turns red when `marts.fct_price_hourly` is more than 2 hours behind the newest bar in
+    `price_bars_1m`. It compares with the bars, not the clock, so a stopped stream only gives the price warning.
+- **Tested** (throwaway Dagster with test-only jobs, same image and start command):
+  - `docker kill` during a 5-minute job: before the fix the dead run stayed STARTED and the next job stayed QUEUED
+    for good. After it, the dead run was marked FAILURE at start and the next job succeeded.
+  - `kill -STOP` on the code server: the first try showed `dagster dev` ignores SIGTERM while its code server is
+    frozen, so the SIGKILL step was added. With it, the container restarted and the code location loaded 372 s after
+    the freeze.
+  - A missed-tick test (Dagster stopped from 11:19 to 11:51 UTC) ran each 15-minute schedule once, for the latest
+    tick, as `max_catchup_runs: 1` intends.
+  - Real Mac sleeps, Dec 30–31: the code server died 3 times. Twice `dagster dev` restarted it. Once (Dec 30 20:25
+    UTC) it stayed down: the watchdog counted 5 failures, SIGTERM did not stop `dagster dev`, SIGKILL did, and the
+    container came back with the location loaded. The sleep stretched the timers, so this took 3.6 hours of wall
+    time instead of 6 minutes.
+  - The same week the real Dagster, still without the watchdog, broke again 3.5 hours after a rebuild (Dec 29 19:38
+    UTC, the same 180 s startup timeout) and was still down 40 hours later. It missed both `history_backfill` runs;
+    the cron line still loaded the history.
+- **Gave up:** a run in progress when the watchdog fires is marked failed, and recovery takes about 6 minutes. The code
+  server still dies after most sleeps; this only makes sure it comes back. Dagster's documented layout (separate
+  code server, web server and daemon containers) would remove the cause, but it is 3 services and needs PostgreSQL
+  for Dagster's own storage.

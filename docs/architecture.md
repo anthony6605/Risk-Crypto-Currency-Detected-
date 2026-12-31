@@ -40,7 +40,7 @@ Each line says what the part does, and what breaks without it.
 | `producer` | Polls CoinGecko `/coins/markets` and publishes one event per coin with a new price | No new prices; the freshness check fails after 25 minutes |
 | `consumer` | Validates events, writes Bronze, `live_prices` and `price_bars_1m`, then commits | Events wait in Kafka for up to 24 hours and are processed on restart |
 | `live-risk` | Scores every coin with 60 or more prices in the last 24 hours | Scores stop changing, and alerts stop |
-| `dagster` | Runs dbt, the catalog, the history load, the gap filler and the emails on schedules | The dbt tables go stale; no emails, no backfill |
+| `dagster` | Runs dbt, the catalog, the history load, the gap filler and the emails on schedules. A watchdog (`scripts/dagster_supervisor.sh`) restarts the container if the code server stops answering | The dbt tables go stale; no emails, no backfill. The dashboard turns red after 2 hours |
 | `api` | Read-only FastAPI on the dbt tables | Only API users lose access |
 | `dashboard` | Streamlit: watchlist, live risk, coin detail, pipeline health | No screen; everything else keeps running |
 | `load_history.py` (Dagster, daily) | Loads CoinGecko's hourly history into Silver, using watermarks | Holes older than a day can't be filled |
