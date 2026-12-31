@@ -53,3 +53,8 @@ htmlcov/
 .vscode/
 .idea/
 .DS_Store
+
+# Private notes and local Claude Code settings
+docs/job-description.md
+RISKCOIN_JOB_PLAN.md
+.claude/settings.local.json

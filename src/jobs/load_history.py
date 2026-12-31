@@ -277,7 +277,7 @@ def run_once(client=None):
 
 
 def main():
-    # Exit with an error code so a scheduler (cron) can tell
+    # Exit with an error code so whoever ran it (make backfill, run_pipeline.sh) can tell
     # that one or more coins failed
     if run_once():
         raise SystemExit(1)
