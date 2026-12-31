@@ -29,6 +29,9 @@ stream. Each folder has one job, `make up` starts only the 11 services the produ
   filled so a dead stream still looks dead, and API calls stop at 2,000 a month (`config/stream.yaml`).
 - **Gave up:** up to 2,000 more API calls a month, and the fact that every bar came from the stream. Filled hours
   have fewer prices than streamed ones, and missed risk scores are not made up afterwards.
+- **Known limit:** a hole that crosses the 24-hour line is split in two, and each half can be under its limit (90
+  and 60 minutes), so it waits for the next run: the hole from Dec 30 09:52 to 12:00 UTC was missed by the Dec 31
+  11:17 run and filled from Silver by the 12:50 run.
 
 ## 2. Late events are no longer rejected
 
